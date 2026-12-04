@@ -1,0 +1,19 @@
+@* An app's icon, or its title's first letter in a box when it has none. *@
+@if (Icon is { } icon)
+{
+    <img src="@icon" alt="" />
+}
+else
+{
+    <span class="monogram">@Letter</span>
+}
+
+@code {
+    [Parameter] public DesktopTab Tab { get; set; }
+
+    [Parameter] public AppEntry App { get; set; }
+
+    private string Icon => App?.Icon ?? Tab?.Icon;
+
+    private string Letter => (App?.Title ?? Tab?.Title) is { Length: > 0 } title ? char.ToUpperInvariant(title[0]).ToString() : "?";
+}

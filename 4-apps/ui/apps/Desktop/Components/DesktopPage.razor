@@ -1,0 +1,158 @@
+@* The desktop (Desktop-Plan.md DT1): a strip of tabs, each the home screen or an app chosen there, beside a sidebar of widgets. *@
+@implements IDisposable
+@inject IDesktopHost Host
+@inject IAppManager Apps
+@inject DesktopOptions Options
+@inject DesktopStatus Status
+
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <style>@ThemeSheet.Css(theme)</style>
+    <style>@DesktopSheet.Css</style>
+</head>
+<body>
+    <Sidebar Tabs="tabs" Collapsed="collapsed" OnToggle="ToggleSidebar" OnActivate="Activate" />
+    <div class="main">
+        <TabStrip Tabs="tabs" OnActivate="Activate" OnClose="Close" OnNew="NewTab" OnMove="moved => Move(moved.Tab, moved.Index)" />
+        <div class="content">
+            @foreach (DesktopTab tab in tabs.All)
+            {
+                <div @key="tab.Id" class="@(tab == tabs.Active ? "page" : "page hidden")" data-tab="@tab.Id">
+                    @if (tab.IsHome)
+                    {
+                        <HomeScreen Shown="tab == tabs.Active" OnChoose="choice => Choose(tab, choice.App, choice.CommandLine)" />
+                    }
+                    else
+                    {
+                        <AppPage Tab="tab" />
+                    }
+                </div>
+            }
+        </div>
+    </div>
+</body>
+</html>
+
+@code {
+    private readonly DesktopTabs tabs = new DesktopTabs();
+    private DesktopTheme theme;
+    private bool collapsed;
+
+    protected override void OnInitialized()
+    {
+        theme = Options.Theme;
+        collapsed = Options.SidebarCollapsed;
+        Host.SetTheme(theme);
+        Host.Shortcut += OnShortcut;
+        Status.Start();
+        Console.WriteLine($"desktop: tab {tabs.Active.Id} opened (home), theme {theme.ToString().ToLowerInvariant()}");
+    }
+
+    private void Activate(DesktopTab tab)
+    {
+        if (tab == tabs.Active)
+            return;
+        tabs.Activate(tab);
+        Shown();
+    }
+
+    private void Shown() => Console.WriteLine($"desktop: tab {tabs.Active.Id} shown ({tabs.ActiveIndex + 1} of {tabs.All.Count}: {tabs.Active.Title})");
+
+    private void NewTab()
+    {
+        DesktopTab tab = tabs.Open();
+        Console.WriteLine($"desktop: tab {tab.Id} opened (home), {tabs.All.Count} tabs");
+    }
+
+    /// <summary>Takes the tab away; an app it started is stopped, as closing a view ends it.</summary>
+    private void Close(DesktopTab tab)
+    {
+        if (tab.Running is { } running && !running.Completion.IsCompleted)
+            _ = StopAsync(running);
+        bool last = tabs.All.Count == 1;
+        tabs.Close(tab);
+        Console.WriteLine(last ? $"desktop: tab {tab.Id} closed, tab {tabs.Active.Id} opened (home) in its place"
+                               : $"desktop: tab {tab.Id} closed, tab {tabs.Active.Id} shown, {tabs.All.Count} tabs");
+    }
+
+    private static async Task StopAsync(IRunningApp app)
+    {
+        int exitCode = await app.StopAsync();
+        Console.WriteLine($"desktop: stopped {app.Name} ({app.Id}) with {exitCode}");
+    }
+
+    private void Move(DesktopTab tab, int index)
+    {
+        tabs.Move(tab, index);
+        Console.WriteLine($"desktop: tab {tab.Id} moved to {tabs.All.ToList().IndexOf(tab) + 1} of {tabs.All.Count}");
+    }
+
+    private void ToggleSidebar()
+    {
+        collapsed = !collapsed;
+        Console.WriteLine($"desktop: sidebar {(collapsed ? "collapsed" : "expanded")}");
+    }
+
+    /// <summary>
+    /// An app chosen on the home screen opens in its tab. No app has a view yet (Desktop-Plan DT3), so it is started as an
+    /// os.net app with its output captured: one that presents takes the screen and gives it back (System-UI-Plan U5.3).
+    /// </summary>
+    private void Choose(DesktopTab tab, AppEntry app, string commandLine)
+    {
+        IRunningApp running;
+        try
+        {
+            running = Apps.Start(commandLine, new AppStartOptions { CaptureOutput = true });
+        }
+        catch (InvalidOperationException e)
+        {
+            Console.WriteLine($"desktop: {app.Name} did not start: {e.Message}");
+            return;
+        }
+        if (running == null)
+        {
+            Console.WriteLine($"desktop: {app.Name} did not start");
+            return;
+        }
+        (tab.App, tab.Running) = (app, running);
+        Console.WriteLine($"desktop: started {running.Name} as {running.Id} in tab {tab.Id}, {Environment.TickCount64} ms after boot");
+    }
+
+    private void OnShortcut(DesktopShortcut shortcut) => InvokeAsync(() =>
+    {
+        switch (shortcut.Action)
+        {
+            case DesktopAction.NewTab:
+                NewTab();
+                break;
+            case DesktopAction.CloseTab:
+                Close(tabs.Active);
+                break;
+            case DesktopAction.NextTab:
+                tabs.Next();
+                Shown();
+                break;
+            case DesktopAction.PreviousTab:
+                tabs.Previous();
+                Shown();
+                break;
+            case DesktopAction.SelectTab:
+                tabs.ActivateAt(shortcut.Index);
+                Shown();
+                break;
+            case DesktopAction.MoveTabLeft:
+                Move(tabs.Active, tabs.ActiveIndex - 1);
+                break;
+            case DesktopAction.MoveTabRight:
+                Move(tabs.Active, tabs.ActiveIndex + 1);
+                break;
+            case DesktopAction.ToggleSidebar:
+                ToggleSidebar();
+                break;
+        }
+        StateHasChanged();
+    });
+
+    public void Dispose() => Host.Shortcut -= OnShortcut;
+}

@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Razor">
-  <!-- The system UI (System-UI-Plan.md U5): launcher, running apps, their output; Razor on Blazor Native (its packages). -->
+  <!-- os.net's desktop (Desktop-Plan.md): a stock Blazor app on Blazor Native's hosting model. Components/ and Model/ use
+       Blazor's API, HTML and CSS and the desktop's own interfaces only; Native/ is its native startup, the only code that
+       names Blazor Native's engine API or os.net's runtime. -->
   <PropertyGroup>
     <AssemblyName>desktop</AssemblyName>
     <OutputType>Exe</OutputType>

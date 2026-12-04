@@ -22,10 +22,15 @@
                      $(HtmlViewDir)fonts/LiberationSans-Italic.ttf;$(HtmlViewDir)fonts/LiberationSans-BoldItalic.ttf;
                      $(HtmlViewDir)fonts/LiberationMono-Regular.ttf;$(HtmlViewDir)fonts/LICENSE" />
     <!-- The engine's assemblies, one copy for every UI app, found by name beside the apps (its os.net platform,
-         4-apps/ui/platforms, is a project). -->
+         4-apps/ui/platforms, is a project). The mirror is the nested documents' and views' (Components references it);
+         the web mirror is UiDemo's, which serves it on loopback when it starts. -->
     <DiskUi Include="$(HtmlViewDir)BlazorNative.dll;$(HtmlViewDir)BlazorNative.Text.dll;$(HtmlViewDir)BlazorNative.Vulkan.dll;
-                     $(HtmlViewDir)BlazorNative.App.dll;$(HtmlViewDir)BlazorNative.Platform.dll;
-                     $(BnSamples)apps/RazorTasks/BlazorNative.Components.dll" />
+                     $(HtmlViewDir)BlazorNative.App.dll;$(HtmlViewDir)BlazorNative.Platform.dll;$(HtmlViewDir)BlazorNative.Mirror.dll;
+                     $(BnSamples)apps/RazorTasks/BlazorNative.Components.dll;$(BnSamples)apps/UiDemo/BlazorNative.WebMirror.dll" />
+    <!-- Apps' published static web assets (Blazor Native's hosting model, its Hosting-Model-Plan HM3): each app's endpoints
+         manifest beside it, its wwwroot merged into /disk/apps/wwwroot, which the apps beside each other share; a file two
+         apps both bring fails the build (DataDisk). -->
+    <DiskWebRoot Include="$(BnSamples)apps/UiDemo/wwwroot" Endpoints="$(BnSamples)apps/UiDemo/uidemo.staticwebassets.endpoints.json" />
 
     <!-- Libraries every app shares (/disk/shared): loaded once, into the shared load context. The Vulkan samples'
          binding, Vortice.Vulkan, from a package (GPU-Plan.md V3). -->
@@ -42,5 +47,12 @@
     <DiskAspNetApp Include="$(BnSamples)apps/RazorTasks/razortasks.dll" />
     <DiskAspNetApp Include="$(BnSamples)apps/RazorSettings/razorsettings.dll" />
     <DiskAspNetApp Include="$(BnSamples)apps/UiDemo/uidemo.dll" />
+
+    <!-- The packaged samples' manifests for the desktop's home screen (Desktop-Plan.md §4.1; os.net's own apps set
+         OsNetAppTitle in their projects). Each takes the screen when chosen until it is shown as a view (DT3, DT4). -->
+    <AppManifest Include="uidemo" Title="UI demo" Icon="$(MSBuildThisFileDirectory)ui/samples/uidemo.svg" />
+    <AppManifest Include="tasklist" Title="Task list" />
+    <AppManifest Include="razortasks" Title="Task list (Razor)" />
+    <AppManifest Include="settings" Title="Settings sample" />
   </ItemGroup>
 </Project>

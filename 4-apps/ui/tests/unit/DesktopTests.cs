@@ -1,71 +1,39 @@
-using Microsoft.Extensions.DependencyInjection;
+using System.Text;
 using BlazorNative;
+using BlazorNative.App;
 using BlazorNative.Components;
-using BlazorNative.Css;
 using BlazorNative.Dom;
-using BlazorNative.Layout;
-using BlazorNative.Parsing;
-using BlazorNative.Style;
 using BlazorNative.Text;
+using Desktop;
 using OsNet.Apps;
 using OsNet.Devices;
 
 namespace OsNet.Apps.Tests;
 
-/// <summary>The system UI's page (System-UI-Plan.md U5.2) over a fake app manager: launching by the filter, the list following changes, Stop.</summary>
+/// <summary>
+/// The desktop (Desktop-Plan.md DT1) off screen over fake system services, through its own native startup: the home
+/// screen from the catalogue and manifests, tabs by shortcuts and by the page's controls, the sidebar's widgets on their
+/// tick and its rail, the theme sheet.
+/// </summary>
 public class DesktopTests
 {
+    private const int Width = 1280, Height = 800;
+
     /// <summary>The fonts Blazor Native's package puts beside the tests; loaded once, used by one test at a time (the class's tests run in sequence).</summary>
-    private static readonly ITextPort Fonts = TextPort.Load(Path.Combine(AppContext.BaseDirectory, "fonts"));
+    private static readonly TextPort Fonts = TextPort.Load(Path.Combine(AppContext.BaseDirectory, "fonts"));
 
-    /// <summary>A document from markup, styled with its &lt;style&gt; elements, laid out at 400×300 and painted.</summary>
-    private static (Document Document, DocumentView View) Page(string markup)
-    {
-        var atoms = new AtomTable();
-        var diagnostics = new Diagnostics();
-        Document document = MarkupParser.Parse(markup, "test.html", atoms, diagnostics);
-        var sheets = new List<CssStyleSheet> { UserAgentStyleSheet.Parse(atoms, diagnostics) };
-        for (Element element = document.DocumentElement.FirstElementChild.FirstElementChild; element != null; element = element.NextElementSibling)
-        {
-            if (element.Tag == KnownAtoms.Style)
-                sheets.Add(CssStyleSheet.Parse(((TextNode)element.FirstChild).Data, "test.html", CssOrigin.Author, atoms, diagnostics));
-        }
-        Assert.True(diagnostics.Errors == 0, string.Join("\n", diagnostics));
-        var view = new DocumentView(document, new StyleEngine(atoms, sheets, 400, 300, diagnostics), new LayoutEngine(Fonts, diagnostics));
-        view.Update(400, 300);
-        return (document, view);
-    }
+    private const string SquareIcon = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxIDEiPjxyZWN0IHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48L3N2Zz4=";
 
-    /// <summary>The document's elements in document order.</summary>
-    private static IEnumerable<Element> Elements(Document document)
-    {
-        var pending = new Stack<Element>([document.DocumentElement]);
-        while (pending.TryPop(out Element element))
-        {
-            yield return element;
-            var children = new List<Element>();
-            for (Element child = element.FirstElementChild; child != null; child = child.NextElementSibling)
-                children.Add(child);
-            for (int i = children.Count - 1; i >= 0; i--)
-                pending.Push(children[i]);
-        }
-    }
-
-    private const string Shell = """
-        <!DOCTYPE html>
-        <html><head><style>body { margin: 0; } .launch { display: block; }</style></head><body><div id="app"></div></body></html>
-        """;
-
-    private sealed class FakeApp(int id, string name) : IRunningApp
+    private sealed class FakeApp(int id, string commandLine, FakeApps manager) : IRunningApp
     {
         public readonly TaskCompletionSource<int> Ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public FakeApps Manager;
+        public AppStartOptions Options;
         public int Id => id;
-        public string Name => name;
-        public string CommandLine => name;
+        public string Name => commandLine.Split(' ')[0];
+        public string CommandLine => commandLine;
         public bool Isolated => false;
         public AppState State { get; set; } = AppState.Running;
-        public long StartedAt { get; } = Environment.TickCount64;
+        public long StartedAt { get; init; } = Environment.TickCount64;
         public int OpenDescriptors => 0;
         public IAppOutput Output => null;
         public Task<int> Completion => Ended.Task;
@@ -74,7 +42,7 @@ public class DesktopTests
         {
             State = AppState.Unloaded;
             Ended.TrySetResult(IAppManager.StoppedExitCode);
-            Manager.Changed();
+            manager.Changed();
             return Ended.Task;
         }
     }
@@ -84,7 +52,7 @@ public class DesktopTests
         private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly List<FakeApp> Apps = new();
         public long Version { get; private set; }
-        public IReadOnlyList<string> List() => ["greetserver", "hello", "primes"];
+        public IReadOnlyList<string> List() => ["broken", "diskhello", "greetserver", "hello", "triangle"];
         public IReadOnlyList<IRunningApp> Running => Apps.Where(app => app.State != AppState.Unloaded).ToList();
 
         public Task WaitForChangeAsync(long version, CancellationToken cancellationToken = default)
@@ -102,7 +70,7 @@ public class DesktopTests
 
         public IRunningApp Start(string commandLine, AppStartOptions options)
         {
-            var app = new FakeApp(Apps.Count + 1, commandLine) { Manager = this };
+            var app = new FakeApp(Apps.Count + 10, commandLine, this) { Options = options };
             Apps.Add(app);
             Changed();
             return app;
@@ -113,182 +81,369 @@ public class DesktopTests
         public IRunningApp Find(string id) => Apps.FirstOrDefault(app => app.Name == id);
     }
 
-    /// <summary>A shell that prompts and answers each line, on a thread of its own as the host's does.</summary>
-    private sealed class FakeShell : IShell
-    {
-        public Task RunSessionAsync(TextReader input, TextWriter output, CancellationToken cancellationToken = default) => Task.Run(() =>
-        {
-            output.Write("os.net> ");
-            while (input.ReadLine() is { } line)
-            {
-                output.WriteLine("you said " + line);
-                output.Write("os.net> ");
-            }
-        });
-    }
-
-    private sealed class FakeInput : IInput
-    {
-        public IInputQueue Open() => throw new NotSupportedException();
-        public string Layout { get; private set; } = "us";
-        public IReadOnlyList<string> Layouts => ["de", "us"];
-
-        public bool SetLayout(string name)
-        {
-            if (!Layouts.Contains(name))
-                return false;
-            Layout = name;
-            return true;
-        }
-    }
-
     private sealed class FakeStatus : ISystemStatus
     {
+        public long Uptime = 3_723_000_000_000, Busy;
+
         public SystemStatus Sample() => new SystemStatus
         {
-            UptimeNanoseconds = 3_723_000_000_000, Processors = 4, MemoryBytes = 512L << 20, MemoryFreeBytes = 128L << 20,
+            UptimeNanoseconds = Uptime, Processors = 4, BusyNanoseconds = Busy, MemoryBytes = 512L << 20, MemoryFreeBytes = 128L << 20,
             HeapBytes = 20L << 20, NetworkUp = true, NetworkAddress = "10.0.2.15",
         };
     }
 
-    private sealed class FakeDisplay : IDisplaySettings
+    /// <summary>A clock that moves only when told, in UTC, whose timers never fire: the tests tick by hand.</summary>
+    private sealed class ManualTime : TimeProvider
     {
-        private TaskCompletionSource _changed = new TaskCompletionSource();
+        public DateTimeOffset Now = new DateTimeOffset(2026, 12, 4, 12, 34, 56, TimeSpan.Zero);
 
-        public int ScalePercent { get; private set; }
-        public long Version { get; private set; }
-        public float Ratio => ScalePercent > 0 ? ScalePercent / 100f : 1;
+        public override DateTimeOffset GetUtcNow() => Now;
 
-        public bool SetScale(int percent)
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+
+        public override ITimer CreateTimer(TimerCallback callback, object state, TimeSpan dueTime, TimeSpan period) => new Idle();
+
+        private sealed class Idle : ITimer
         {
-            if (percent != IDisplaySettings.Auto && percent is < 100 or > 400)
-                return false;
-            ScalePercent = percent;
-            Version++;
-            TaskCompletionSource changed = _changed;
-            _changed = new TaskCompletionSource();
-            changed.SetResult();
-            return true;
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
-
-        public Task WaitForChangeAsync(long version, CancellationToken cancellationToken = default)
-            => version != Version ? Task.CompletedTask : _changed.Task.WaitAsync(cancellationToken);
     }
 
-    private static (DomRenderer, IServiceProvider) Desktop(Document document, FakeApps apps, FakeInput input = null, FakeDisplay display = null)
+    /// <summary>The desktop started off screen as its startup configures it, over the fakes and a folder of manifests.</summary>
+    private sealed class Desk : IDisposable
     {
-        var services = new ServiceCollection().AddUiComponents().AddSingleton<IAppManager>(apps).AddSingleton<IShell>(new FakeShell())
-            .AddSingleton<IInput>(input ?? new FakeInput()).AddSingleton<IDisplaySettings>(display ?? new FakeDisplay())
-            .AddSingleton<ISystemStatus>(new FakeStatus()).BuildServiceProvider();
-        return (new DomRenderer(document, services), services);
+        public readonly FakeApps Apps = new();
+        public readonly FakeStatus Status = new();
+        public readonly ManualTime Time = new();
+        public readonly BlazorNativeHost Host;
+        private readonly string _manifests = Directory.CreateTempSubdirectory("desktop-tests-").FullName;
+
+        public Desk(params string[] configuration)
+        {
+            File.WriteAllText(Path.Combine(_manifests, "hello.app.json"), "{ \"title\": \"Hello\" }");
+            File.WriteAllText(Path.Combine(_manifests, "triangle.app.json"), $"{{ \"title\": \"Triangle\", \"icon\": \"{SquareIcon}\", \"view\": false }}");
+            File.WriteAllText(Path.Combine(_manifests, "broken.app.json"), "{ \"name\": ");
+            Apps.Apps.Add(new FakeApp(2, "admin", Apps) { StartedAt = 1 });
+            BlazorNativeHostBuilder builder = BlazorNativeHostBuilder.CreateDefault(["--Manifests=" + _manifests, .. configuration]);
+            DesktopStartup.Configure(builder, Apps, Status, time: Time);
+            Host = builder.Build();
+            Host.Start(Fonts, new GlyphCache(Fonts));
+            Frames(3);
+        }
+
+        public UiPage Page => Host.Page;
+
+        public Document Document => Host.Page.Document;
+
+        public Interaction Interaction => Host.Page.Interaction;
+
+        public DesktopStatus Widgets => (DesktopStatus)Host.Services.GetService(typeof(DesktopStatus));
+
+        /// <summary>Frames of the host's loop off screen: its pump, then the page brought up to date.</summary>
+        public void Frames(int count = 1)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                Host.Pump();
+                Page.Refresh();
+                Page.View.Update(Width, Height);
+            }
+        }
+
+        public void Key(UiKey key, UiModifiers modifiers = UiModifiers.None, int text = 0)
+        {
+            Interaction.KeyDown(key, modifiers, text);
+            Interaction.KeyUp(key, modifiers);
+            Frames();
+        }
+
+        public void Ctrl(char c, UiModifiers more = UiModifiers.None) => Key(UiKey.Other, UiModifiers.Control | more, c);
+
+        public void Type(string text)
+        {
+            foreach (char c in text)
+                Interaction.KeyDown(c == ' ' ? UiKey.Space : UiKey.Other, UiModifiers.None, c);
+            Frames();
+        }
+
+        public void Click(Element element)
+        {
+            Frames();
+            var box = Page.View.Layout.BoxOf(element);
+            int x = (box.X + box.Width / 2) / 64, y = (box.Y + box.Height / 2) / 64;
+            Interaction.PointerMove(x, y);
+            Interaction.PointerDown(Interaction.PrimaryButton, x, y);
+            Interaction.PointerUp(Interaction.PrimaryButton, x, y);
+            Frames();
+        }
+
+        public IEnumerable<Element> Elements()
+        {
+            var pending = new Stack<Element>([Document.DocumentElement]);
+            while (pending.TryPop(out Element element))
+            {
+                yield return element;
+                var children = new List<Element>();
+                for (Element child = element.FirstElementChild; child != null; child = child.NextElementSibling)
+                    children.Add(child);
+                for (int i = children.Count - 1; i >= 0; i--)
+                    pending.Push(children[i]);
+            }
+        }
+
+        public IEnumerable<Element> Class(string name) => Elements().Where(e => e.HasClass(name));
+
+        /// <summary>The page of the tab shown: its home screen or its app.</summary>
+        public Element ShownPage => Class("page").Single(e => !e.HasClass("hidden"));
+
+        public IEnumerable<Element> Within(Element root, string name)
+            => Elements().Where(e => e.HasClass(name) && Ancestors(e).Contains(root));
+
+        private static IEnumerable<Element> Ancestors(Element element)
+        {
+            for (Node node = element.Parent; node != null; node = node.Parent)
+            {
+                if (node is Element parent)
+                    yield return parent;
+            }
+        }
+
+        public string[] TabTitles => [.. Class("tab").Select(tab => Within(tab, "title").Single().TextContent)];
+
+        public string ActiveTitle => Within(Class("tab").Single(t => t.HasClass("active")), "title").Single().TextContent;
+
+        public string[] Tiles => [.. Within(ShownPage, "tile").Select(tile => Within(tile, "name").Single().TextContent)];
+
+        public string Text(string name) => Class(name).Single().TextContent;
+
+        public void Dispose()
+        {
+            Host.Dispose();
+            Directory.Delete(_manifests, recursive: true);
+        }
+    }
+
+    private static string Attribute(Element element, string name) => element.GetAttribute(element.Document.Atoms.Intern(name));
+
+    [Fact]
+    public void ItStartsWithOneHomeTabWhoseGridIsTheAppsWithManifestsAndTypingFiltersEveryInstalledApp()
+    {
+        using var desk = new Desk();
+        Assert.Equal(["New tab"], desk.TabTitles);
+        Assert.Equal(["Hello", "Triangle"], desk.Tiles);                            // broken's manifest is not one: no tile
+        Element triangle = desk.Within(desk.ShownPage, "tile").Single(t => Attribute(t, "data-app") == "triangle");
+        Assert.Equal(SquareIcon, Attribute(triangle.FirstElementChild, "src"));
+        Assert.True(desk.Within(desk.ShownPage, "tile").First().FirstElementChild.HasClass("monogram"));
+
+        Element filter = desk.Within(desk.ShownPage, "filter").Single();
+        Assert.Same(filter, desk.Interaction.Focused);                             // a home screen shown takes the focus
+        desk.Type("gre");
+        Assert.Equal(["greetserver"], desk.Tiles);                                 // found by name, without a manifest
+        desk.Key(UiKey.Enter);
+        FakeApp started = desk.Apps.Apps.Last();
+        Assert.Equal("greetserver", started.CommandLine);
+        Assert.True(started.Options.CaptureOutput);
+        Assert.Equal(["greetserver"], desk.TabTitles);                             // the app opened into the home tab
+        Assert.Contains("greetserver (11), running", desk.Within(desk.ShownPage, "app-state").Single().TextContent);
     }
 
     [Fact]
-    public async Task TheStatusShowsASampleAndSettingsChangeTheLayoutThemeAndScale()
+    public void ArrowKeysMoveBetweenTilesAndACommandLineStartsWithItsArguments()
     {
-        (Document document, DocumentView view) = Page(Shell);
-        var input = new FakeInput();
-        var display = new FakeDisplay();
-        (DomRenderer renderer, _) = Desktop(document, new FakeApps(), input, display);
-        using (renderer)
-        {
-            await renderer.AddComponentAsync<global::Desktop.DesktopRoot>(document.GetElementById("app"));
-            Assert.Equal("up 1:02:03 · CPU 0% · memory 384 of 512 MiB · heap 20 MiB · 10.0.2.15", document.GetElementById("status").TextContent);
-            view.Update(1280, 800);
-            var interaction = new Interaction(view, view.Style);
-            Element de = Elements(document).First(e => e.HasClass("layout") && e.TextContent == "de");
-            interaction.Focus(de, visible: true);
-            interaction.KeyDown(UiKey.Enter, UiModifiers.None);
-            Assert.Equal("de", input.Layout);
-            Assert.True(de.HasClass("chosen"));
-            interaction.Focus(document.GetElementById("light"), visible: true);
-            interaction.KeyDown(UiKey.Space, UiModifiers.None, ' ');
-            interaction.KeyUp(UiKey.Space, UiModifiers.None);
-            Assert.True(document.GetElementById("app").FirstElementChild.HasClass("light"));
+        using var desk = new Desk();
+        desk.Key(UiKey.ArrowDown);
+        Element[] tiles = [.. desk.Within(desk.ShownPage, "tile")];
+        Assert.Same(tiles[0], desk.Interaction.Focused);
+        desk.Key(UiKey.ArrowRight);
+        Assert.Same(tiles[1], desk.Interaction.Focused);
+        desk.Key(UiKey.ArrowUp);                                                   // one row: up from it is the filter
+        Assert.True(desk.Interaction.Focused.HasClass("filter"));
+        desk.Key(UiKey.ArrowDown);
+        desk.Key(UiKey.ArrowRight);
+        desk.Key(UiKey.Enter);
+        Assert.Equal("triangle", desk.Apps.Apps.Last().CommandLine);
+        Assert.Equal(["Triangle"], desk.TabTitles);
 
-            Assert.True(Elements(document).First(e => e.HasClass("scale") && e.TextContent == "auto").HasClass("chosen"));
-            Element scale = Elements(document).First(e => e.HasClass("scale") && e.TextContent == "150%");
-            interaction.Focus(scale, visible: true);
-            interaction.KeyDown(UiKey.Enter, UiModifiers.None);
-            Assert.Equal(150, display.ScalePercent);
-            Assert.True(scale.HasClass("chosen"));
-            display.SetScale(IDisplaySettings.Auto);                            // the shell's display scale auto
-            renderer.Pump();
-            Assert.True(Elements(document).First(e => e.HasClass("scale") && e.TextContent == "auto").HasClass("chosen"));
-        }
-    }
-
-    private static List<string> Lines(Document document)
-        => Elements(document).Where(e => e.HasClass("line")).Select(e => e.TextContent).ToList();
-
-    /// <summary>Pumps until <paramref name="done"/> holds: the shell answers from its own thread.</summary>
-    private static bool PumpUntil(DomRenderer renderer, Func<bool> done)
-    {
-        for (int i = 0; i < 200 && !done(); i++)
-        {
-            Thread.Sleep(10);
-            renderer.Pump();
-        }
-        return done();
+        desk.Ctrl('t');
+        desk.Type("triangle 3");
+        desk.Key(UiKey.Enter);
+        Assert.Equal("triangle 3", desk.Apps.Apps.Last().CommandLine);
+        Assert.Equal(["Triangle", "Triangle"], desk.TabTitles);
     }
 
     [Fact]
-    public async Task TheTerminalRunsASessionTypedIntoAndShowsItsAnswers()
+    public void TabsOpenSwitchMoveAndCloseByShortcutsWhereverTheFocusIs()
     {
-        (Document document, DocumentView view) = Page(Shell);
-        (DomRenderer renderer, _) = Desktop(document, new FakeApps());
-        using (renderer)
+        using var desk = new Desk();
+        desk.Ctrl('t');
+        desk.Ctrl('t');
+        Assert.Equal(3, desk.TabTitles.Length);
+        Element third = desk.ShownPage;
+        Assert.Equal("3", Attribute(third, "data-tab"));
+        Assert.Equal("", desk.Within(third, "filter").Single().Control.Value);    // the key was the desktop's: nothing typed
+        Assert.Same(desk.Within(third, "filter").Single(), desk.Interaction.Focused);
+
+        string Shown() => Attribute(desk.ShownPage, "data-tab");
+        desk.Key(UiKey.Tab, UiModifiers.Control);
+        Assert.Equal("1", Shown());
+        desk.Key(UiKey.Tab, UiModifiers.Control | UiModifiers.Shift);
+        Assert.Equal("3", Shown());
+        desk.Ctrl('2');
+        Assert.Equal("2", Shown());
+        desk.Ctrl('9');
+        Assert.Equal("3", Shown());
+        desk.Key(UiKey.PageUp, UiModifiers.Control);
+        Assert.Equal("2", Shown());
+
+        desk.Key(UiKey.PageUp, UiModifiers.Control | UiModifiers.Shift);         // tab 2 moves before tab 1
+        Assert.Equal(["2", "1", "3"], desk.Class("tab").Select(t => Attribute(t, "data-tab")));
+        desk.Ctrl('w');
+        Assert.Equal(["1", "3"], desk.Class("tab").Select(t => Attribute(t, "data-tab")));
+        Assert.Equal("1", Shown());                                                // its right neighbour
+        desk.Ctrl('w');
+        desk.Ctrl('w');
+        Assert.Equal(["New tab"], desk.TabTitles);                                 // the last tab closed: a blank one
+        Assert.Equal("4", Attribute(desk.ShownPage, "data-tab"));
+    }
+
+    [Fact]
+    public void ThePagesControlsDoWhatTheShortcutsDo()
+    {
+        using var desk = new Desk();
+        desk.Click(desk.Class("new-tab").Single());
+        desk.Click(desk.Class("new-tab").Single());
+        Assert.Equal(3, desk.TabTitles.Length);
+        Element[] tabs = [.. desk.Class("tab")];
+        desk.Click(tabs[0]);
+        Assert.Equal("1", Attribute(desk.ShownPage, "data-tab"));
+
+        // Pressed on the first tab and released over the third: the first takes the third's place.
+        desk.Frames();
+        var from = desk.Page.View.Layout.BoxOf(tabs[0]);
+        var to = desk.Page.View.Layout.BoxOf(tabs[2]);
+        desk.Interaction.PointerMove(from.X / 64 + 20, from.Y / 64 + 10);
+        desk.Interaction.PointerDown(Interaction.PrimaryButton, from.X / 64 + 20, from.Y / 64 + 10);
+        desk.Interaction.PointerMove(to.X / 64 + 20, to.Y / 64 + 10);
+        desk.Interaction.PointerUp(Interaction.PrimaryButton, to.X / 64 + 20, to.Y / 64 + 10);
+        desk.Frames();
+        Assert.Equal(["2", "3", "1"], desk.Class("tab").Select(t => Attribute(t, "data-tab")));
+
+        desk.Click(desk.Within(desk.Class("tab").First(), "close").Single());
+        Assert.Equal(["3", "1"], desk.Class("tab").Select(t => Attribute(t, "data-tab")));
+        Assert.Equal("1", Attribute(desk.ShownPage, "data-tab"));                  // the shown tab stays shown
+    }
+
+    [Fact]
+    public void ClosingATabStopsTheAppItStarted()
+    {
+        using var desk = new Desk();
+        desk.Type("hello");
+        Assert.Equal(["Hello", "diskhello"], desk.Tiles);                          // the app it names first
+        desk.Key(UiKey.Enter);
+        FakeApp hello = desk.Apps.Apps.Last();
+        Assert.Equal("hello", hello.CommandLine);
+        Assert.Equal(["Hello"], desk.TabTitles);
+        desk.Click(desk.Within(desk.ShownPage, "stop").Single());
+        Assert.Equal(AppState.Unloaded, hello.State);
+        Assert.Contains("exited with 143", desk.Within(desk.ShownPage, "app-state").Single().TextContent);
+
+        desk.Ctrl('t');
+        desk.Type("hello");
+        desk.Key(UiKey.Enter);
+        FakeApp second = desk.Apps.Apps.Last();
+        desk.Ctrl('w');
+        Assert.Equal(AppState.Unloaded, second.State);
+    }
+
+    [Fact]
+    public void TheSidebarsWidgetsTickTogetherAndItCollapsesToARailOfTheTabs()
+    {
+        using var desk = new Desk();
+        Assert.Equal("12:34:56", desk.Within(desk.Class("clock").Single(), "value").Single().TextContent);
+        Assert.Equal("Fri 4 Dec · UTC", desk.Within(desk.Class("clock").Single(), "detail").Single().TextContent);
+        Assert.Equal("384 of 512 MiB", desk.Within(desk.Class("memory").Single(), "value").Single().TextContent);
+        Assert.Equal("1", desk.Within(desk.Class("apps").Single(), "value").Single().TextContent);       // admin; not the desktop
+        Assert.Equal("10.0.2.15", desk.Within(desk.Class("network").Single(), "value").Single().TextContent);
+
+        // A second later the processors were busy half the time: every widget follows on the one tick.
+        desk.Status.Uptime += 1_000_000_000;
+        desk.Status.Busy += 2_000_000_000;
+        desk.Time.Now += TimeSpan.FromSeconds(1);
+        desk.Type("hello");
+        desk.Key(UiKey.Enter);
+        desk.Widgets.Tick();
+        desk.Frames();
+        Assert.Equal("12:34:57", desk.Within(desk.Class("clock").Single(), "value").Single().TextContent);
+        Assert.Equal("50%", desk.Within(desk.Class("cpu").Single(), "value").Single().TextContent);
+        Assert.Contains("scaleX(0.5)", Attribute(desk.Within(desk.Class("cpu").Single(), "fill").Single(), "style"));
+        Assert.Equal("hello, admin", desk.Within(desk.Class("apps").Single(), "detail").Single().TextContent);
+
+        desk.Ctrl('t');
+        desk.Ctrl('b');
+        Assert.True(desk.Class("sidebar").Single().HasClass("rail"));
+        Assert.Equal(["Hello", "New tab"], desk.Class("rail-tab").Select(t => Attribute(t, "title")));
+        Assert.Equal(["12:34", "CPU 50%", "mem 75%"], desk.Elements().Where(e => e.Parent is Element p && p.HasClass("readouts")).Select(e => e.TextContent));
+        desk.Click(desk.Class("rail-tab").First());
+        Assert.Equal("Hello", desk.ActiveTitle);
+        desk.Click(desk.Class("toggle").Single());
+        Assert.False(desk.Class("sidebar").Single().HasClass("rail"));
+    }
+
+    [Fact]
+    public void TheThemeIsTheSheetTheSiteServesAndThePagesOwn()
+    {
+        foreach ((string theme, uint background, string token) in new[] { ("dark", 0x0F172AFFu, "#0f172a"), ("light", 0xF1F5F9FFu, "#f1f5f9") })
         {
-            await renderer.AddComponentAsync<global::Desktop.DesktopRoot>(document.GetElementById("app"));
-            Assert.True(PumpUntil(renderer, () => Lines(document).LastOrDefault() == "os.net> "));
-            view.Update(1280, 800);
-            var interaction = new Interaction(view, view.Style);
-            interaction.KeyDown(UiKey.Tab, UiModifiers.None);
-            interaction.KeyDown(UiKey.Tab, UiModifiers.None);           // tabindex 1 is the filter, 2 the command field
-            Assert.Equal("command", interaction.Focused?.GetAttribute(document.Atoms.Intern("id")));
-            foreach (char c in "echo hi")
-                interaction.KeyDown(c == ' ' ? UiKey.Space : UiKey.Other, UiModifiers.None, c);
-            interaction.KeyDown(UiKey.Enter, UiModifiers.None);
-            Assert.True(PumpUntil(renderer, () => Lines(document).Contains("you said echo hi")));
-            Assert.Equal(["os.net> echo hi", "you said echo hi", "os.net> "], Lines(document));
-            Assert.Equal("", document.GetElementById("command").Control.Value);
+            using var desk = new Desk("--Theme=" + theme);
+            Element body = desk.Elements().Single(e => e.Tag == KnownAtoms.Body);
+            Assert.Equal(background, body.Style.BackgroundColor.Rgba);
+            string served = Encoding.UTF8.GetString(desk.Page.Hosted.Load(ThemeSheet.Url, desk.Page.BaseLocation));
+            Assert.Contains("--os-background: " + token, served);
         }
     }
 
-    private static List<string> Rows(Document document)
-        => Elements(document).Where(e => e.HasClass("row")).Select(e => e.TextContent).ToList();
+    [Fact]
+    public void ManifestsAreReadForTheirTitleIconAndFlags()
+    {
+        AppEntry entry = AppManifest.Parse("uidemo", "{ \"title\": \"UI demo\", \"icon\": \"data:x\", \"view\": true, \"web\": true, \"multiple\": false }");
+        Assert.Equal(new AppEntry("uidemo", "UI demo", "data:x", HasView: true, HasWebBuild: true, Multiple: false, Listed: true), entry);
+        Assert.Null(AppManifest.Parse("a", "[]"));
+        Assert.Null(AppManifest.Parse("a", "{ \"title\": \"\" }"));
+        Assert.Null(AppManifest.Parse("a", "{ \"title\": "));
+    }
+
+    /// <summary>The hosting model's contract (Desktop-Plan.md §4.1): the components and their model name nothing of the engine's API or os.net's runtime.</summary>
+    [Fact]
+    public void TheComponentsUseBlazorAndTheDesktopsOwnInterfacesOnly()
+    {
+        string root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "OsNet.proj")))
+            root = Path.GetDirectoryName(root.TrimEnd(Path.DirectorySeparatorChar)) ?? throw new DirectoryNotFoundException("the repository's root");
+        string desktop = Path.Combine(root, "4-apps", "ui", "apps", "Desktop");
+        string[] sources = [.. Directory.GetFiles(Path.Combine(desktop, "Components")), .. Directory.GetFiles(Path.Combine(desktop, "Model"))];
+        Assert.NotEmpty(sources);
+        foreach (string source in sources)
+        {
+            string text = File.ReadAllText(source);
+            Assert.False(text.Contains("BlazorNative", StringComparison.Ordinal) || text.Contains("OsNet.Runtime", StringComparison.Ordinal),
+                $"{Path.GetFileName(source)} names Blazor Native's or os.net's runtime API: that belongs in Native/");
+        }
+    }
 
     [Fact]
-    public async Task TheFilterLaunchesTheListFollowsAndStopEndsTheApp()
+    public void TheShortcutsAreAShortSetAndEveryOtherKeyReachesThePage()
     {
-        (Document document, DocumentView view) = Page(Shell);
-        var apps = new FakeApps();
-        (DomRenderer created, _) = Desktop(document, apps);
-        using DomRenderer renderer = created;
-        await renderer.AddComponentAsync<global::Desktop.DesktopRoot>(document.GetElementById("app"));
-        Assert.Equal(3, Elements(document).Count(e => e.HasClass("launch")));
-        view.Update(1280, 800);
-        var interaction = new Interaction(view, view.Style);
-
-        interaction.Focus(document.GetElementById("filter"), visible: true);
-        foreach (char c in "gre")
-            interaction.KeyDown(UiKey.Other, UiModifiers.None, c);
-        Assert.Single(Elements(document), e => e.HasClass("launch"));
-        interaction.KeyDown(UiKey.Enter, UiModifiers.None);
-        Assert.Equal("greetserver", Assert.Single(apps.Apps).Name);
-        renderer.Pump();                                                            // the change the start announced
-        Assert.Contains("greetserver", Assert.Single(Rows(document)));
-        Assert.Equal("1 running", document.GetElementById("summary").TextContent);
-
-        view.Update(1280, 800);
-        Element stop = Elements(document).First(e => e.HasClass("stop"));
-        LayoutRect box = view.Layout.BoxOf(stop);
-        interaction.PointerDown(Interaction.PrimaryButton, (box.X + box.Width / 2) / 64, (box.Y + box.Height / 2) / 64);
-        interaction.PointerUp(Interaction.PrimaryButton, (box.X + box.Width / 2) / 64, (box.Y + box.Height / 2) / 64);
-        renderer.Pump();
-        renderer.Pump();
-        Assert.Contains("exited with 143", Assert.Single(Rows(document)));
-        Assert.Equal("0 running", document.GetElementById("summary").TextContent);
-        Assert.DoesNotContain(Elements(document), e => e.HasClass("stop"));
+        Assert.Equal(new DesktopShortcut(DesktopAction.NewTab), NativeDesktopHost.ShortcutOf(UiKey.Other, UiModifiers.Control, 't'));
+        Assert.Equal(new DesktopShortcut(DesktopAction.CloseTab), NativeDesktopHost.ShortcutOf(UiKey.Other, UiModifiers.Control, 'W'));
+        Assert.Equal(new DesktopShortcut(DesktopAction.SelectTab, 0), NativeDesktopHost.ShortcutOf(UiKey.Other, UiModifiers.Control, '1'));
+        Assert.Equal(new DesktopShortcut(DesktopAction.SelectTab, int.MaxValue), NativeDesktopHost.ShortcutOf(UiKey.Other, UiModifiers.Control, '9'));
+        Assert.Equal(new DesktopShortcut(DesktopAction.NextTab), NativeDesktopHost.ShortcutOf(UiKey.PageDown, UiModifiers.Control, 0));
+        Assert.Equal(new DesktopShortcut(DesktopAction.MoveTabRight), NativeDesktopHost.ShortcutOf(UiKey.PageDown, UiModifiers.Control | UiModifiers.Shift, 0));
+        Assert.Null(NativeDesktopHost.ShortcutOf(UiKey.Other, UiModifiers.None, 't'));
+        Assert.Null(NativeDesktopHost.ShortcutOf(UiKey.Other, UiModifiers.Control, 'a'));          // the fields' select-all
+        Assert.Null(NativeDesktopHost.ShortcutOf(UiKey.Other, UiModifiers.Control | UiModifiers.Alt, 't'));
+        Assert.Null(NativeDesktopHost.ShortcutOf(UiKey.Tab, UiModifiers.None, 0));
     }
 }

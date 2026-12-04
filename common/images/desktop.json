@@ -1,0 +1,15 @@
+{
+  "$schema": "./image.schema.json",
+  "extends": "run",
+  "description": "Boots into the desktop (4-apps/ui/Desktop-Plan.md): one blank tab with the home screen beside the sidebar of widgets, started at boot after the admin service, in QEMU with Venus: dotnet run --project common/tools/qemu -- --image=desktop (needs KVM, a host GPU and QEMU's virtio-gpu-gl). At 100 %, QEMU's 1280x800 window holds 1280x800 CSS px, as the UI demo's image has it; the system's default, 200 % (OS-Plan.md D73), suits the device's 2560x1440. Ctrl+Alt+Backspace gives the screen back to the console and ends the desktop; start desktop in the shell brings it back.",
+  "config": {
+    "Apps": {
+      "Start": ["admin", "desktop"]
+    },
+    "display.scale": 100
+  },
+  "reload": false,
+  "machine": {
+    "gpu": "venus"
+  }
+}

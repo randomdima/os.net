@@ -165,6 +165,35 @@ public sealed class ConsoleTypingTests
         }));
     }
 
+    /// <summary>A chord's key carries the character it names on the layout, as a browser's <c>KeyboardEvent.key</c> (the desktop's Ctrl+W); the console types none of them.</summary>
+    [Fact]
+    public void AChordNamesItsCharacterByTheLayoutAndTypesNothing()
+    {
+        var service = new InputService(() => true, () => (640, 400)) { InitialLayout = "de" };
+        using IInputQueue queue = service.Open();
+        service.Key(0xE0, true);                // Ctrl+ the US Y key, Ctrl+Shift+1
+        service.Key(0x1C, true);
+        service.Key(0x1C, false);
+        service.Key(0xE1, true);
+        service.Key(0x1E, true);
+        service.Key(0x1E, false);
+        service.Key(0xE1, false);
+        service.Key(0xE0, false);
+        List<int> texts = [];
+        while (queue.TryRead(out InputEvent e))
+        {
+            if (e.Kind == InputEventKind.KeyDown && e.Key == NamedKey.Character)
+                texts.Add(e.Text);
+        }
+        Assert.Equal(['z', '!'], texts);
+        Assert.Equal("", Typed(s =>
+        {
+            s.Key(0xE2, true);                  // Alt+a
+            Tap(s, 0x04);
+            s.Key(0xE2, false);
+        }));
+    }
+
     [Fact]
     public void ReleasingEveryKeyAfterAnOverflowClearsTheModifiers()
     {

@@ -1,0 +1,87 @@
+@* A tab's app that has no view yet (Desktop-Plan DT1): its state, its captured output as it comes, and Stop. *@
+@implements IDisposable
+
+<div class="app">
+    <div class="app-head">
+        <TabIcon App="Tab.App" />
+        <span class="app-title">@Tab.Title</span>
+        <span class="app-state">@State</span>
+        @if (app.State == AppState.Running && !app.Completion.IsCompleted)
+        {
+            <button class="stop" @onclick="StopAsync">Stop</button>
+        }
+    </div>
+    <pre class="output">@output</pre>
+</div>
+
+@code {
+    /// <summary>The newest characters of the output shown.</summary>
+    private const int OutputShown = 4000;
+
+    [Parameter, EditorRequired] public DesktopTab Tab { get; set; }
+
+    private readonly CancellationTokenSource stopping = new();
+    private IRunningApp app;
+    private string output = "";
+
+    protected override void OnInitialized()
+    {
+        app = Tab.Running;
+        output = Tail();
+        _ = FollowOutputAsync();
+        _ = FollowEndAsync();
+    }
+
+    private string State => app.Completion.IsCompleted ? $"exited with {app.Completion.Result}" : app.State switch
+    {
+        AppState.Running => $"{app.Name} ({app.Id}), running",
+        AppState.Stopping => "stopping",
+        _ => app.State.ToString().ToLowerInvariant(),
+    };
+
+    private string Tail() => app.Output == null ? "(its output goes to the console)" : app.Output.Read(Math.Max(app.Output.Oldest, app.Output.Written - OutputShown));
+
+    private async Task FollowOutputAsync()
+    {
+        if (app.Output == null)
+            return;
+        try
+        {
+            long seen = app.Output.Written;
+            while (!app.Completion.IsCompleted)
+            {
+                await app.Output.WaitForOutputAsync(seen, stopping.Token);
+                seen = app.Output.Written;
+                await InvokeAsync(() =>
+                {
+                    output = Tail();
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task FollowEndAsync()
+    {
+        int exitCode = await app.Completion;
+        Console.WriteLine($"desktop: {app.Name} ({app.Id}) ended with {exitCode}");
+        if (stopping.IsCancellationRequested)
+            return;
+        await InvokeAsync(() =>
+        {
+            output = Tail();
+            StateHasChanged();
+        });
+    }
+
+    private async Task StopAsync()
+    {
+        int exitCode = await app.StopAsync();
+        Console.WriteLine($"desktop: stopped {app.Name} ({app.Id}) with {exitCode}");
+    }
+
+    public void Dispose() => stopping.Cancel();
+}

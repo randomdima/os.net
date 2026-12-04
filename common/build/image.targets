@@ -79,11 +79,13 @@
          DiskCompilerApp  a host app of Roslyn there;
          DiskLib          an app's private library there, reached only by name (Tech-Debt L9);
          DiskUi           the UI engine's assemblies there, found by name beside the apps;
-         DiskShared       a library every app shares (/disk/shared), loaded once into the shared load context.
+         DiskShared       a library every app shares (/disk/shared), loaded once into the shared load context;
+         AppManifest      not an assembly: an app's manifest for the desktop's home screen (/disk/apps/NAME.app.json), the
+                          item's name the app's, its metadata the manifest's (AppManifests; Directory.Build.targets).
        The image targets run under other global properties too (an ISO's, a tier's): the projects are asked under the
        build's own, so their evaluations are the build's. -->
   <PropertyGroup>
-    <_ImagePlaces>RamdiskApp;OsNetFramework;SystemAssembly;DiskApp;DiskAspNetApp;DiskCompilerApp;DiskLib;DiskUi;DiskShared</_ImagePlaces>
+    <_ImagePlaces>RamdiskApp;OsNetFramework;SystemAssembly;DiskApp;DiskAspNetApp;DiskCompilerApp;DiskLib;DiskUi;DiskShared;AppManifest</_ImagePlaces>
   </PropertyGroup>
   <Target Name="ImageItems">
     <MSBuild Projects="@(ProjectReference)" Targets="OsNetImageItems" BuildInParallel="true"
@@ -103,6 +105,7 @@
       <DiskLib Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'DiskLib'))" />
       <DiskUi Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'DiskUi'))" />
       <DiskShared Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'DiskShared'))" />
+      <AppManifest Include="@(_ProjectImageItem->WithMetadataValue('Kind', 'AppManifest'))" />
       <!-- What the host's app manager reads beside each disk app: its private assemblies and the shared frameworks it needs. -->
       <DiskAppManifest Include="@(DiskApp->'%(RootDir)%(Directory)%(Filename).deps.json');@(DiskApp->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json')" />
       <DiskAppManifest Include="@(DiskCompilerApp->'%(RootDir)%(Directory)%(Filename).deps.json');@(DiskCompilerApp->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json')" />
@@ -150,17 +153,40 @@
        /disk holds of this build, which osnet-remote checks before a reload (Remote-Diagnostics-Plan.md A8). The manifest
        is not an output: it is rewritten only when its content changes, so the ISOs stamped with it are rebuilt only then. -->
 
-  <Target Name="DataDisk" DependsOnTargets="ImageItems;DiskAspNetList"
-          Inputs="@(DiskFile);@(DiskApp);@(DiskLib);@(DiskUi);@(UiFont);@(DiskCompiler);@(DiskAspNetApp);@(DiskAppManifest);@(DiskShared);$(DiskAspNetList);$(MSBuildThisFileFullPath)"
+  <!-- The apps' manifests for the desktop's home screen (Desktop-Plan.md §4.1), each rewritten only when it changes. -->
+  <Target Name="AppManifests" DependsOnTargets="ImageItems">
+    <OsNetAppManifest Apps="@(AppManifest)" Directory="$(BuildDir)app-manifests">
+      <Output TaskParameter="Written" ItemName="AppManifestFile" />
+    </OsNetAppManifest>
+  </Target>
+
+  <!-- The apps' static web assets (DiskWebRoot: a published wwwroot, its endpoints manifest as Endpoints), merged into one
+       wwwroot for /disk/apps, where the apps lie side by side; a path two apps both bring is an error. -->
+  <Target Name="DiskWebFiles">
+    <ItemGroup>
+      <DiskWebFile Include="%(DiskWebRoot.FullPath)/**/*" />
+      <DiskWebEndpoints Include="@(DiskWebRoot->'%(Endpoints)')" />
+      <_DiskWebPath Include="@(DiskWebFile->'%(RecursiveDir)%(Filename)%(Extension)')" />
+      <_DiskWebPathOnce Include="@(_DiskWebPath->Distinct())" />
+    </ItemGroup>
+    <Error Condition="'@(_DiskWebPath->Count())' != '@(_DiskWebPathOnce->Count())'" Text="two apps bring the same file into /disk/apps/wwwroot: @(_DiskWebPath)" />
+  </Target>
+
+  <Target Name="DataDisk" DependsOnTargets="ImageItems;DiskAspNetList;AppManifests;DiskWebFiles"
+          Inputs="@(DiskFile);@(DiskApp);@(DiskLib);@(DiskUi);@(UiFont);@(DiskCompiler);@(DiskAspNetApp);@(DiskAppManifest);@(AppManifestFile);@(DiskWebFile);@(DiskWebEndpoints);@(DiskShared);$(DiskAspNetList);$(MSBuildThisFileFullPath)"
           Outputs="$(DataDisk)">
     <ReadLinesFromFile File="$(DiskAspNetList)"><Output TaskParameter="Lines" ItemName="_DataDiskAspNet" /></ReadLinesFromFile>
     <PropertyGroup>
       <_Mcopy>mcopy -i $(DataDisk)</_Mcopy>
+      <_DiskWeb>$(BuildDir)disk-web/</_DiskWeb>
     </PropertyGroup>
     <Delete Files="$(DataDisk)" />
     <Exec Command="mkfs.fat -C -F 32 -s 4 -n OSNET $(DataDisk) 262144 &gt;/dev/null" />
     <Exec Command="mmd -i $(DataDisk) ::/docs ::/apps ::/apps/fonts ::/shared ::/shared/Microsoft.AspNetCore.App ::/pages" />
-    <Exec Command="$(_Mcopy) @(DiskApp, ' ') @(DiskLib, ' ') @(DiskUi, ' ') @(DiskCompiler, ' ') @(DiskAspNetApp, ' ') @(DiskAppManifest, ' ') ::/apps/" />
+    <Exec Command="$(_Mcopy) @(DiskApp, ' ') @(DiskLib, ' ') @(DiskUi, ' ') @(DiskCompiler, ' ') @(DiskAspNetApp, ' ') @(DiskAppManifest, ' ') @(AppManifestFile, ' ') @(DiskWebEndpoints, ' ') ::/apps/" />
+    <RemoveDir Directories="$(_DiskWeb)" />
+    <Copy SourceFiles="@(DiskWebFile)" DestinationFiles="@(DiskWebFile->'$(_DiskWeb)wwwroot/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Exec Condition="'@(DiskWebFile)' != ''" Command="mcopy -s -i $(DataDisk) $(_DiskWeb)wwwroot ::/apps/" />
     <Exec Command="$(_Mcopy) @(UiFont, ' ') ::/apps/fonts/" />
     <Exec Command="$(_Mcopy) $(UiPagesDir)* ::/pages/" />
     <Exec Command="$(_Mcopy) @(_DataDiskAspNet, ' ') ::/shared/Microsoft.AspNetCore.App/" />

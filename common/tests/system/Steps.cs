@@ -194,22 +194,26 @@ namespace OsNet.SystemTest
             // Components-Plan.md U4.2: a list made in code: added to, filtered as typed, an item removed.
             new("run tasklist 8", ["on the screen", "tasklist: added buy milk; shown 5 of 5", "tasklist: filter 'bu'; shown 2 of 5: Buy bread, buy milk",
                                    "tasklist: removed Buy bread; shown 1 of 4: buy milk", "tasklist exited with 0"], P, B("first frame presented"), DriveTasks),
-            // System-UI-Plan.md U5.2: the system UI starts an app that ends, and one that it stops, all by keys.
-            new("run desktop 30", ["desktop: ", " apps installed", "on the screen", "desktop: started hello as ", "desktop: hello (", ") ended with 0",
-                                   "desktop: started greetserver as ", "desktop: stopped greetserver (",
-                                   "desktop: terminal: [prompt] run hello", "desktop: terminal: Hello from IL on os.net!", "desktop: terminal:   hello exited with 0",
-                                   "desktop: status: up ", "desktop: settings: theme light, layout us, scale 100% (saved)", "desktop: settings: theme light, layout de, scale 100% (saved)",
-                                   "desktop: settings: theme light, layout us, scale 100% (saved)", "desktop: started triangle as ",
-                                   "screen: handed from desktop (", "screen: back to desktop (", "screen: desktop (", ") loses the screen", "desktop exited with "],
+            // Desktop-Plan.md DT1: the desktop as it boots, one home tab beside the sidebar; tabs opened, switched and closed and
+            // the sidebar collapsed and expanded by keys, an app started from home, its widgets ticking; then a Vulkan sample
+            // takes the screen and gives it back (System-UI-Plan.md U5.3).
+            new("run desktop 40", ["desktop: ", " apps installed, ", " with a manifest", "desktop: clock: ", "desktop: tab 1 opened (home), theme dark",
+                                   "on the screen", "desktop: widgets: ", "desktop: tab 2 opened (home), 2 tabs", "desktop: tab 1 shown (1 of 2: New tab)",
+                                   "desktop: tab 2 shown (2 of 2: New tab)", "desktop: started hello as ", " in tab 2", "desktop: hello (", ") ended with 0",
+                                   "desktop: tab 2 closed, tab 1 shown, 1 tabs", "desktop: sidebar collapsed", "desktop: sidebar expanded",
+                                   "desktop: started triangle as ", "screen: handed from desktop (", "screen: back to desktop (", "screen: desktop (",
+                                   ") loses the screen", "desktop exited with "],
                 P, B("first frame presented"), DriveDesktop),
             // Components-Plan.md U4.4: the settings panel as a Razor component, by the same keys and to the same pixels.
             new("run razorsettings 6", ["razorsettings: first render ", "on the screen", "razorsettings: theme dark",
-                                        "razorsettings: saved Ann, 18 px, dark, notifications on", "razorsettings: last event ", "razorsettings exited with 0"],
+                                        "razorsettings: saved Ann, 18 px, dark, notifications on", "razorsettings exited with 0"],
                 P, B("first frame presented"), DriveSettings("razorsettings")),
             // Blazor Native's apps/UiDemo: a tab panel of examples, walked by keys: every tab, a switch, a toast seen on the screen, a dialog.
-            new("run uidemo 10", ["uidemo: first render ", "on the screen", "uidemo: tab Form", "uidemo: tab Data", "uidemo: tab Widgets",
+            // On the hosting model since its HM8, its host page and sheets from /disk/apps/wwwroot; the engine's own lines say
+            // "app:" on os.net, which gives no entry assembly (Tech-Debt E43).
+            new("run uidemo 10", ["app: page and first render ", "on the screen", "uidemo: tab Form", "uidemo: tab Data", "uidemo: tab Widgets",
                                   "uidemo: tab Events", "uidemo: tab Scrolling", "uidemo: tab Dashboard", "uidemo: Wi-Fi off", "uidemo: toast 1", "uidemo: dialog cancelled",
-                                  "uidemo: last event ", "uidemo exited with 0"], P, B("first frame presented"), DriveUiDemo),
+                                  "uidemo exited with 0"], P, B("first frame presented"), DriveUiDemo),
             // Components-Plan.md U4.3: the same list as a Razor component in the engine's DOM, by the same keys.
             new("run razortasks 8", ["razortasks: first render ", "on the screen", "razortasks: added buy milk; shown 5 of 5",
                                      "razortasks: filter 'bu'; shown 2 of 5: Buy bread, buy milk", "razortasks: removed Buy bread; shown 1 of 4: buy milk",

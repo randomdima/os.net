@@ -87,7 +87,10 @@ namespace OsNet.Devices
 
         public NamedKey Key { get; init; }
 
-        /// <summary>The code point the key produces, or 0.</summary>
+        /// <summary>
+        /// The code point the key produces, or 0. With Control, Alt or Meta held, the character the key names on the layout
+        /// (Shift counted), as a browser's <c>KeyboardEvent.key</c>: what an app matches its shortcuts by, and no text to type.
+        /// </summary>
         public int Text { get; init; }
 
         public KeyModifiers Modifiers { get; init; }

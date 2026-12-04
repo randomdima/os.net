@@ -8,10 +8,19 @@
     <ProjectReference Include="$(MSBuildThisFileDirectory)3-system/common/OsNet.Runtime/OsNet.Runtime.csproj" Private="false" />
   </ItemGroup>
 
-  <!-- OsNetImage: where the image takes this project's assembly (common/build/image.targets, ImageItems, names the places). -->
+  <!-- OsNetImage: where the image takes this project's assembly (common/build/image.targets, ImageItems, names the places).
+       OsNetAppTitle gives the app a manifest for the desktop's home screen (Desktop-Plan.md §4.1), with OsNetAppIcon (an
+       SVG or PNG beside the project) and OsNetAppView, OsNetAppWeb, OsNetAppMultiple (true or not). -->
   <Target Name="OsNetImageItems" Returns="@(_OsNetImageItem)">
     <ItemGroup Condition="'$(OsNetImage)' != ''">
       <_OsNetImageItem Include="$(TargetPath)" Kind="$(OsNetImage)" Project="$(MSBuildProjectFullPath)" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(OsNetAppIcon)' != ''">
+      <_OsNetAppIconPath>$(MSBuildProjectDirectory)/$(OsNetAppIcon)</_OsNetAppIconPath>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(OsNetImage)' != '' and '$(OsNetAppTitle)' != ''">
+      <_OsNetImageItem Include="$(AssemblyName)" Kind="AppManifest" Project="$(MSBuildProjectFullPath)" Title="$(OsNetAppTitle)"
+                       Icon="$(_OsNetAppIconPath)" View="$(OsNetAppView)" Web="$(OsNetAppWeb)" Multiple="$(OsNetAppMultiple)" />
     </ItemGroup>
   </Target>
 

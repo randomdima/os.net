@@ -7,6 +7,7 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <OsNetImage>DiskApp</OsNetImage>
+    <OsNetAppTitle>Mandelbrot</OsNetAppTitle>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../VulkanCompute/MandelbrotMath.cs" Link="MandelbrotMath.cs" />

@@ -137,6 +137,12 @@ namespace OsNet.Host
                         _dead = 0;
                     }
                 }
+                else if (down && key == NamedKey.Character)
+                {
+                    // A chord (Ctrl+W): the character the key names on the layout, as a browser's KeyboardEvent.key, so an
+                    // app matches its shortcuts by layout; a dead key's names nothing, and no sequence starts or ends.
+                    text = Math.Max(0, _layout.Text(usage, (_modifiers & KeyModifiers.Shift) != 0, altGraph: false, capsLock: false));
+                }
                 var inputEvent = new InputEvent(down ? InputEventKind.KeyDown : InputEventKind.KeyUp, System.Diagnostics.Stopwatch.GetTimestamp())
                 {
                     Code = usage,
@@ -292,7 +298,7 @@ namespace OsNet.Host
                 foreach (char c in sequence)
                     console(c);
             }
-            else if (e.Text is > 0 and < 0x10000)
+            else if (e.Text is > 0 and < 0x10000 && (e.Modifiers & (KeyModifiers.Alt | KeyModifiers.Meta)) == 0)
                 console((char)e.Text);
         }
 

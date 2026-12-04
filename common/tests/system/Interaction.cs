@@ -311,59 +311,96 @@ namespace OsNet.SystemTest
         }
 
         /// <summary>
-        /// An action on the system UI (System-UI-Plan.md U5.2), by keyboard: Tab into the filter, "hello" and Enter start
-        /// hello (which ends by itself); the filter emptied, "greets" and Enter start greetserver; Tab past its launch button
-        /// to its Stop, and Enter stops it. The terminal (U5.4) runs "run hello" and shows hello's output. Settings (U5.5):
-        /// the light theme, the keyboard layouts de and us. Then (U5.3) "triangle 3" takes the screen from the desktop and
-        /// gives it back when it ends, read through VNC; Ctrl+Alt+Backspace takes it from the desktop, and the console is shown.
+        /// An action on the desktop (Desktop-Plan.md DT1), by keyboard, read through VNC at 100 %: it shows one tab beside the
+        /// expanded sidebar, whose clock ticks; Ctrl+T opens a second tab, Ctrl+Tab switches to the first and back, "hello" and
+        /// Enter start hello in it (its output captured), Ctrl+W closes it; Ctrl+B collapses the sidebar to its rail and
+        /// expands it again. Then (System-UI-Plan U5.3) "triangle 3" takes the screen from the desktop and gives it back when
+        /// it ends; Ctrl+Alt+Backspace takes it from the desktop, and the console is shown.
         /// </summary>
+        /// <remarks>
+        /// The pixels are the dark theme's (Desktop's ThemeSheet, DesktopSheet): the second tab's place at (540, 9) is the
+        /// strip's surface with one tab, the raised colour of a tab not shown, the page's background for the tab shown; at
+        /// (150, 780) the sidebar's surface expanded, the home page's background collapsed.
+        /// </remarks>
         public static List<string> DriveDesktop(Machine machine)
         {
+            (int, int, int) surface = (0x1E, 0x29, 0x3B), raised = (0x33, 0x41, 0x55), background = (0x0F, 0x17, 0x2A);
+            (int X, int Y) secondTab = (540, 9), sidebar = (150, 780);
+            var failures = new List<string>();
+
             void Keys(params string[] names)
             {
                 foreach (string name in names)
+                {
                     Tap(machine, name);
+                    Sleep(0.1);
+                }
+                Sleep(0.4);
+            }
+
+            void Chord(params string[] names)
+            {
+                Press(machine, names);
+                Sleep(0.5);
+            }
+
+            void Expect(string what, (int X, int Y) at, (int, int, int) expected)
+            {
+                (int, int, int) got = Screen.At(Vnc.Framebuffer(machine), at.X, at.Y);
+                Console.WriteLine($"system-test: desktop: {what}: ({at.X}, {at.Y}) is {got}");
+                if (Screen.MaxDifference(got, expected) > 2)
+                    failures.Add($"desktop: {what}: ({at.X}, {at.Y}) is {got}, not {expected}");
+            }
+
+            // The clock widget's pixels: the sidebar's top, below its head.
+            byte[] Clock()
+            {
+                Image screen = Vnc.Framebuffer(machine);
+                var region = new List<byte>();
+                for (int y = 40; y < 110; y++)
+                    region.AddRange(screen.Pixels.AsSpan((y * screen.Width + 10) * 3, 212 * 3).ToArray());
+                return [.. region];
             }
 
             try
             {
-                Sleep(0.5);
-                Keys("tab", "h", "e", "l", "l", "o", "ret");
+                Sleep(1);
+                Expect("one tab", secondTab, surface);
+                Expect("the sidebar", sidebar, surface);
+                byte[] before = Clock();
+                Sleep(2.2);
+                if (before.AsSpan().SequenceEqual(Clock()))
+                    failures.Add("desktop: the clock widget did not change in 2 s");
+
+                Chord("ctrl", "t");
+                Expect("a second tab, shown", secondTab, background);
+                Chord("ctrl", "tab");
+                Expect("the first tab shown", secondTab, raised);
+                Chord("ctrl", "tab");
+                Expect("the second tab shown again", secondTab, background);
+                Keys("h", "e", "l", "l", "o", "ret");
                 Sleep(2);
-                Keys([.. Enumerable.Repeat("backspace", 5), "g", "r", "e", "e", "t", "s", "ret"]);
-                Sleep(2);
-                Keys("tab", "tab", "tab", "ret");                  // past the command field (tabindex 2) and the launch button
-                Sleep(2);
-                // U5.4: the terminal (tabindex 2) runs a command and an app, whose output it shows.
-                Keys("tab", "tab", "r", "u", "n", "spc", "h", "e", "l", "l", "o", "ret");
-                Sleep(2);
-                for (int i = 0; i < 5; i++)                         // bursts of about 30 lines, for the frame timings
-                {
-                    Keys("h", "e", "l", "p", "ret");
-                    Sleep(0.5);
-                }
-                // U5.5: from the command field, past greetserver's launch button to the light theme (Space), then the keyboard
-                // layouts de and us (Enter each); then status ticks alone for a while.
-                Keys("tab", "tab", "spc", "tab", "ret", "tab", "ret");
-                Sleep(5);
+                Chord("ctrl", "w");
+                Expect("the second tab closed", secondTab, surface);
+
+                Chord("ctrl", "b");
+                Expect("the sidebar collapsed", sidebar, background);
+                Chord("ctrl", "b");
+                Expect("the sidebar expanded", sidebar, surface);
+
                 // U5.3: the screen handed to a Vulkan sample, which ends by itself and gives it back; then Ctrl+Alt+Backspace
-                // takes it from the desktop, and the console is shown. Tab passes the six scale buttons, then wraps from the
-                // last control to the filter.
-                Keys([.. Enumerable.Repeat("tab", 8), "t", "r", "i", "a", "n", "g", "l", "e", "spc", "3", "ret"]);
+                // takes it from the desktop, and the console is shown.
+                Keys("t", "r", "i", "a", "n", "g", "l", "e", "spc", "3", "ret");
                 Sleep(7);
-                Image screen = Vnc.Framebuffer(machine);
-                (int, int, int) header = Screen.At(screen, 5, 5);
-                Console.WriteLine($"system-test: desktop header at (5, 5) after the sample: {header}");
+                Expect("the desktop back after the sample", sidebar, surface);
                 machine.InputEvents(Key("ctrl", true), Key("alt", true), Key("backspace", true));
                 machine.InputEvents(Key("backspace", false), Key("alt", false), Key("ctrl", false));
                 Sleep(2);
-                List<string> failures = header == (0xE2, 0xE8, 0xF0) ? []
-                    : [$"desktop: (5, 5) is {header} after the sample, not the light theme's header (226, 232, 240)"];
                 return [.. failures, .. Screen.CheckConsoleVnc(1280, 800)(machine)];
             }
             catch (Exception e) when (Channels.Failed(e))
             {
-                return [$"desktop: {e.Message}"];
+                return [.. failures, $"desktop: {e.Message}"];
             }
         }
 

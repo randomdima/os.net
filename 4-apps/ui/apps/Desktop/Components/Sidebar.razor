@@ -1,0 +1,89 @@
+@* The sidebar (Desktop-Plan.md §2): widgets on the one merged tick; collapsed, a rail of the open tabs and compact readouts. *@
+@implements IDisposable
+@inject DesktopStatus Status
+
+@if (Collapsed)
+{
+    <aside class="sidebar rail">
+        <button class="toggle" title="Expand the sidebar (Ctrl+B)" @onclick="OnToggle">»</button>
+        <div class="rail-tabs">
+            @foreach (DesktopTab tab in Tabs.All)
+            {
+                <button @key="tab.Id" class="@(tab == Tabs.Active ? "rail-tab active" : "rail-tab")" title="@tab.Title" data-tab="@tab.Id" @onclick="() => OnActivate.InvokeAsync(tab)">
+                    <TabIcon Tab="tab" />
+                </button>
+            }
+        </div>
+        <div class="readouts">
+            <span class="now">@readings.ShortClock</span>
+            <span>CPU @readings.CpuPercent.ToString("F0")%</span>
+            <span>mem @readings.MemoryPercent%</span>
+        </div>
+    </aside>
+}
+else
+{
+    <aside class="sidebar">
+        <div class="sidebar-head">
+            <span class="brand">os.net</span>
+            <button class="toggle" title="Collapse the sidebar (Ctrl+B)" @onclick="OnToggle">«</button>
+        </div>
+        <section class="widget clock">
+            <div class="value">@readings.Clock</div>
+            <div class="detail">@readings.Date · @readings.Zone</div>
+        </section>
+        <section class="widget cpu">
+            <div class="label">CPU</div>
+            <div class="value">@readings.CpuPercent.ToString("F0")%</div>
+            <div class="bar"><div class="fill" style="@Fill(readings.CpuPercent)"></div></div>
+        </section>
+        <section class="widget memory">
+            <div class="label">Memory</div>
+            <div class="value">@(readings.MemoryUsedBytes >> 20) of @(readings.MemoryBytes >> 20) MiB</div>
+            <div class="bar"><div class="fill" style="@Fill(readings.MemoryPercent)"></div></div>
+        </section>
+        <section class="widget apps">
+            <div class="label">Running apps</div>
+            <div class="value">@readings.AppsRunning</div>
+            @if (readings.Newest.Count > 0)
+            {
+                <div class="detail">@string.Join(", ", readings.Newest)</div>
+            }
+        </section>
+        <section class="widget network">
+            <div class="label">Network</div>
+            <div class="value">@(readings.NetworkUp ? readings.NetworkAddress : "offline")</div>
+        </section>
+    </aside>
+}
+
+@code {
+    [Parameter, EditorRequired] public DesktopTabs Tabs { get; set; }
+
+    [Parameter] public bool Collapsed { get; set; }
+
+    [Parameter] public EventCallback OnToggle { get; set; }
+
+    [Parameter] public EventCallback<DesktopTab> OnActivate { get; set; }
+
+    private WidgetReadings readings;
+
+    protected override void OnInitialized()
+    {
+        readings = Status.Current;
+        Status.Ticked += OnTick;
+    }
+
+    /// <summary>The tick's readings, drawn at the UI thread's next turn: one render of the sidebar a second.</summary>
+    private void OnTick() => InvokeAsync(() =>
+    {
+        readings = Status.Current;
+        StateHasChanged();
+    });
+
+    /// <summary>A bar's fill as a scale, which repaints without layout.</summary>
+    private static string Fill(double percent)
+        => FormattableString.Invariant($"width: 100%; transform: scaleX({Math.Clamp(percent, 0, 100) / 100:0.###})");
+
+    public void Dispose() => Status.Ticked -= OnTick;
+}

@@ -306,6 +306,13 @@ Then the work: `reload`/`test` of other images, `run`, `exec`. `ensure` says wha
 - The default system suite runs without a virtio keyboard, so `sendkey` reaches PS/2; the GPU suites keep virtio devices. Devices report on separate threads, so there is no ordering across devices: tests wait per device.
 - Virtio LEDs go only to devices with `EV_LED` (QEMU asserts on LEDs sent to a mouse or tablet).
 - Two app starts back to back can fail while the first is still unloading (its assembly in use).
+- **A chord's key names its character** (Desktop-Plan.md DT1): with Control, Alt or Meta held, `InputEvent.Text` is what the key names on the layout, Shift counted (Ctrl+W is `w`, Ctrl+Shift+1 `!`), as a browser's `KeyboardEvent.key` and Wayland's keysym text, so the desktop's shortcuts and Blazor Native's Ctrl+A, C, X and V match by layout; no text field inserts it and the console types none of it (Ctrl+letters stay control characters there). Before DT1 it was 0, and the engine's editing shortcuts never fired on os.net.
+
+## The desktop
+
+- **What the build puts on `/disk/apps` for it** (Desktop-Plan.md DT1): an app's manifest `NAME.app.json` (title, icon inlined as a `data:` URL, view, web, multiple), written by the `AppManifests` target from a project's `OsNetAppTitle`, `OsNetAppIcon`, `OsNetAppView`, `OsNetAppWeb`, `OsNetAppMultiple` or a packaged sample's `AppManifest` item (`4-apps/layer.targets`); the home screen tiles only apps with one, and typing finds the rest by name. Apps on Blazor Native's hosting model read their static web assets beside them (its Hosting-Model-Plan HM3): `NAME.staticwebassets.endpoints.json` and `wwwroot/`, which on `/disk/apps` is one folder the apps share (`DiskWebRoot` items; a path two apps bring fails the build). UiDemo needs its `index.html` there since HM8.
+- **Running it:** `dotnet run --project common/tools/qemu -- --image=desktop` boots into it at 100 %; in a shell, `run desktop 40` runs it for 40 s and `start desktop` until Ctrl+Alt+Backspace. Its log lines start `desktop:` (tabs, the sidebar, the apps it starts, the first three widget ticks, the clock's source at start); `--Theme=light` and `--Sidebar=collapsed` are its configuration until the settings store (DT6). Its shortcuts: Ctrl+T, Ctrl+W, Ctrl+Tab and Ctrl+Shift+Tab (also Ctrl+PageDown and PageUp), Ctrl+1 to 8 and Ctrl+9, Ctrl+Shift+PageUp and PageDown to move a tab, Ctrl+B for the sidebar.
+- **Blazor Native drops a first focus:** `ElementReference.FocusAsync` from a whole-document page's first `OnAfterRenderAsync` comes before the page exists and does nothing, where Blazor's `focusBySelector` waits for the first layout. The desktop waits for its own `IDesktopHost.LaidOut()` first; the fix is Blazor Native's.
 
 ## This machine
 

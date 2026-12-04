@@ -8,6 +8,8 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <OsNetImage>DiskApp</OsNetImage>
+    <OsNetAppTitle>Triangle</OsNetAppTitle>
+    <OsNetAppIcon>icon.svg</OsNetAppIcon>
   </PropertyGroup>
   <ItemGroup>
     <Shader Include="triangle.vert;triangle.frag" />

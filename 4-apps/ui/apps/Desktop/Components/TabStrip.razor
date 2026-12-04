@@ -1,0 +1,41 @@
+@* The strip of tabs: each shown by a click, closed by its ×, moved by pressing it and releasing over another; + opens one. *@
+<nav class="tabs">
+    @foreach (DesktopTab tab in Tabs.All)
+    {
+        <div @key="tab.Id" class="@(tab == Tabs.Active ? "tab active" : "tab")" data-tab="@tab.Id"
+             @onclick="() => OnActivate.InvokeAsync(tab)" @onpointerdown="() => pressed = tab" @onpointerup="() => Release(tab)">
+            @if (tab.Icon is { } icon)
+            {
+                <img class="icon" src="@icon" alt="" />
+            }
+            <span class="title">@tab.Title</span>
+            <button class="close" title="Close tab (Ctrl+W)" @onclick="() => OnClose.InvokeAsync(tab)" @onclick:stopPropagation>×</button>
+        </div>
+    }
+    <button class="new-tab" title="New tab (Ctrl+T)" @onclick="OnNew">+</button>
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public DesktopTabs Tabs { get; set; }
+
+    [Parameter] public EventCallback<DesktopTab> OnActivate { get; set; }
+
+    [Parameter] public EventCallback<DesktopTab> OnClose { get; set; }
+
+    [Parameter] public EventCallback OnNew { get; set; }
+
+    /// <summary>A tab pressed and released over another: the first takes the second's place.</summary>
+    [Parameter] public EventCallback<(DesktopTab Tab, int Index)> OnMove { get; set; }
+
+    private DesktopTab pressed;
+
+    private Task Release(DesktopTab over)
+    {
+        DesktopTab moved = pressed;
+        pressed = null;
+        if (moved == null || moved == over)
+            return Task.CompletedTask;
+        int index = Tabs.All.ToList().IndexOf(over);
+        return OnMove.InvokeAsync((moved, index));
+    }
+}

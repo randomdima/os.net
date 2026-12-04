@@ -7,6 +7,7 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <OsNetImage>DiskApp</OsNetImage>
+    <OsNetAppTitle>Textures</OsNetAppTitle>
   </PropertyGroup>
   <ItemGroup>
     <Shader Include="quad.vert;quad.frag;pattern.comp" />
