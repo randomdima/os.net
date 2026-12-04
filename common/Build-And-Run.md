@@ -40,6 +40,8 @@ Every image is a JSON file in [`common/images`](images/image.schema.json) (Build
 | `run` | The shell and the admin service; what `dotnet run --project common/tools/qemu` boots, and what the device reloads into by default |
 | `uidemo` | `run` starting Blazor Native's UI demo, under Venus |
 | `uidemo-device` | The device's image starting the AMD driver and the UI demo; a reload image only |
+| `desktop`, `desktop-mirror` | `run` starting the desktop (Desktop-Plan.md), under Venus at 100 %; `desktop-mirror` with `remote.mode=mirror`, served at `http://127.0.0.1:8082/` |
+| `desktop-device` | The device's image starting the AMD driver and the desktop at 200 % in mirror mode, served at `http://DEVICE:8082/`; a reload image only |
 | `device` | The device's USB stick: a menu of the host, the kernel suites and the reboot test, the data disk inside, the GPU's firmware |
 | `test`, `system` | The tiers' images: the kernel suites, the system test's boot |
 | `device-gpu` | The device image starting the AMD driver's queues at boot, for the device tier's GPU part; a reload image only |

@@ -780,6 +780,21 @@ public class DesktopTests
     /// shows the mode, the viewers' URL and their count, which follows a viewer joining and leaving; a mode changed in the
     /// store is shown as the next start's while the mirror serves on. In the local mode the widget is not there.
     /// </summary>
+    /// <summary>
+    /// The viewers' URL when the mirror started before the network had an address (the device, where DHCP answers after the
+    /// desktop's start): the mirror lists the loopback's alone, and the widget shows the address the network has now.
+    /// </summary>
+    [Fact]
+    public void TheViewersUrlFollowsTheNetworksAddress()
+    {
+        string[] loopback = ["http://127.0.0.1:8082/"];
+        Assert.Equal("http://192.168.1.20:8082/", NativeDesktopRemote.ViewerUrl(loopback, System.Net.IPAddress.Any, "192.168.1.20"));
+        Assert.Equal("http://127.0.0.1:8082/", NativeDesktopRemote.ViewerUrl(loopback, System.Net.IPAddress.Any, null));
+        Assert.Equal("http://127.0.0.1:8082/", NativeDesktopRemote.ViewerUrl(loopback, System.Net.IPAddress.Loopback, "192.168.1.20"));
+        Assert.Equal("http://10.0.2.15:8082/", NativeDesktopRemote.ViewerUrl([.. loopback, "http://10.0.2.15:8082/"], System.Net.IPAddress.Any, "192.168.1.20"));
+        Assert.Null(NativeDesktopRemote.ViewerUrl([], System.Net.IPAddress.Any, "192.168.1.20"));
+    }
+
     [Fact]
     public void TheMirrorServesByTheStoredModeAndTheRemoteWidgetCountsItsViewers()
     {

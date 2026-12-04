@@ -51,7 +51,8 @@ public static class DesktopStartup
         if (remote.Mirrors)
             builder.Services.AddWebMirror(options => (options.Address, options.Port) = (remote.Address, remote.Port));
         builder.Services.AddSingleton(remote)
-            .AddSingleton(provider => new NativeDesktopRemote(remote, remote.Mirrors ? provider.GetRequiredService<WebMirrorService>() : null, settings))
+            .AddSingleton(provider => new NativeDesktopRemote(remote, remote.Mirrors ? provider.GetRequiredService<WebMirrorService>() : null, settings,
+                provider.GetRequiredService<DesktopStatus>()))
             .AddSingleton<IDesktopRemote>(provider => provider.GetRequiredService<NativeDesktopRemote>());
     }
 

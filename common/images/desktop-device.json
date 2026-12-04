@@ -1,0 +1,19 @@
+{
+  "$schema": "./image.schema.json",
+  "extends": "device",
+  "description": "The desktop on the device's monitor in mirror mode (4-apps/ui/Desktop-Plan.md DT7), as a reload image only: osnet-remote reload --image=desktop-device. The device image's host boot with the AMD driver's queues and Vulkan backend started at boot (Gpu.Amd=queues, as uidemo-device), starting the desktop after the admin service, at the system's 200 %, with remote.mode=mirror as the settings store's default: the desktop serves itself to browsers at http://DEVICE:8082/, with no authentication. A remote.mode set in the store (/disk/config/settings.conf) wins over it. Never the stick's, for the reasons uidemo-device gives.",
+  "entries": [
+    {
+      "title": "os.net desktop",
+      "extends": "run",
+      "config": {
+        "Apps": {
+          "Start": ["admin", "desktop"]
+        },
+        "Gpu.Amd": "queues",
+        "remote.mode": "mirror"
+      }
+    }
+  ],
+  "menu": null
+}
