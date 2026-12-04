@@ -212,6 +212,12 @@ namespace OsNet.SystemTest
                                    "view faultyview: its app failed: System.InvalidOperationException: faultyview throws in its startup, on purpose",
                                    "desktop: view faultyview in tab ", "os.net: unloaded view faultyview (", "desktop exited with "],
                 P, B("first frame presented"), DriveCalculatorView),
+            // Desktop-Plan.md DT4: two Shell tabs, each a guest and a session of its own; UI demo as a view, its tabs switched; the
+            // guests unloaded as the desktop ends.
+            new("run desktop 90", ["desktop: tab 1 opened (home)", "desktop: view shell opened in tab ", "shell: [prompt] run hello",
+                                   "shell: Hello from IL on os.net!", "desktop: view shell-2 opened in tab ", "shell-2: [prompt] echo second",
+                                   "shell-2: second", "desktop: view uidemo opened in tab ", "uidemo: tab Form", "desktop exited with "],
+                P, B("first frame presented"), DriveShellAndDemoViews),
             // Components-Plan.md U4.4: the settings panel as a Razor component, by the same keys and to the same pixels.
             new("run razorsettings 6", ["razorsettings: first render ", "on the screen", "razorsettings: theme dark",
                                         "razorsettings: saved Ann, 18 px, dark, notifications on", "razorsettings exited with 0"],

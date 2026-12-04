@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <!-- Shell (Desktop-Plan.md §2, DT4): a session of os.net's shell (IShell) per tab, a stock Blazor app shown as a view of
+       the desktop. The former desktop terminal's logic. Components/ use Blazor's API and the host's IShell contract;
+       Program.cs, its native startup, takes IShell from the app it runs in (the desktop's). -->
+  <PropertyGroup>
+    <AssemblyName>shell</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseOsNetApi>true</UseOsNetApi>
+    <CompressionEnabled>false</CompressionEnabled>
+    <OsNetImage>DiskAspNetApp</OsNetImage>
+    <OsNetAppTitle>Shell</OsNetAppTitle>
+    <OsNetAppIcon>wwwroot/shell.svg</OsNetAppIcon>
+    <OsNetAppView>true</OsNetAppView>
+    <OsNetAppMultiple>true</OsNetAppMultiple>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="BlazorNative.Components" />
+  </ItemGroup>
+</Project>

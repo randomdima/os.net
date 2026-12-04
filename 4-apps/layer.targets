@@ -31,11 +31,12 @@
          manifest beside it, its wwwroot merged into /disk/apps/wwwroot, which the apps beside each other share; a file two
          apps both bring fails the build (DataDisk). -->
     <DiskWebRoot Include="$(BnSamples)apps/UiDemo/wwwroot" Endpoints="$(BnSamples)apps/UiDemo/uidemo.staticwebassets.endpoints.json" />
-    <!-- Calculator's, from its build (Desktop-Plan.md DT2; its assets on the disk are first read in the guest in DT3). -->
+    <!-- Calculator's, from its build (Desktop-Plan.md DT2). -->
     <DiskWebRoot Include="$(MSBuildThisFileDirectory)ui/apps/Calculator/wwwroot" Endpoints="$(BuildDir)bin/Calculator/$(BinTfm)/calculator.staticwebassets.endpoints.json" />
-    <!-- System Monitor's and Settings' (DT5, DT6), as Calculator's. -->
+    <!-- System Monitor's and Settings' (DT5, DT6), as Calculator's; the Shell's (DT4). -->
     <DiskWebRoot Include="$(MSBuildThisFileDirectory)ui/apps/SystemMonitor/wwwroot" Endpoints="$(BuildDir)bin/SystemMonitor/$(BinTfm)/system-monitor.staticwebassets.endpoints.json" />
     <DiskWebRoot Include="$(MSBuildThisFileDirectory)ui/apps/Settings/wwwroot" Endpoints="$(BuildDir)bin/Settings/$(BinTfm)/system-settings.staticwebassets.endpoints.json" />
+    <DiskWebRoot Include="$(MSBuildThisFileDirectory)ui/apps/Shell/wwwroot" Endpoints="$(BuildDir)bin/Shell/$(BinTfm)/shell.staticwebassets.endpoints.json" />
 
     <!-- Libraries every app shares (/disk/shared): loaded once, into the shared load context. The Vulkan samples'
          binding, Vortice.Vulkan, from a package (GPU-Plan.md V3). -->

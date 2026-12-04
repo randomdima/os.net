@@ -1,0 +1,17 @@
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    @* The desktop's theme tokens where it serves them (Desktop-Plan §3.4); the sheet's own values elsewhere. *@
+    <link rel="stylesheet" href="/theme.css" />
+    <link rel="stylesheet" href="shell.css" />
+    <link rel="icon" type="image/svg+xml" href="shell.svg" />
+    <HeadOutlet />
+</head>
+<body>
+    <Router AppAssembly="typeof(App).Assembly">
+        <Found Context="routeData">
+            <RouteView RouteData="routeData" />
+        </Found>
+    </Router>
+</body>
+</html>

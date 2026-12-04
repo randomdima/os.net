@@ -1,0 +1,180 @@
+@page "/"
+@implements IDisposable
+@inject IShell Shell
+@inject NavigationManager Navigation
+
+<PageTitle>@title</PageTitle>
+
+<main class="shell" @onclick="FocusCommand">
+    <div class="output">
+        @for (int i = Math.Max(0, lines.Count - Shown); i < lines.Count; i++)
+        {
+            int line = i;
+            <div class="line" @key="first + line">@lines[line]</div>
+        }
+        <div class="line">@partial</div>
+    </div>
+    <input class="command" @ref="commandField" placeholder="Command" @bind="command" @bind:event="oninput" @onkeydown="SubmitOnEnter" />
+</main>
+
+@code {
+    /// <summary>Lines kept, and the newest shown (the page has no scrollbar yet: it shows the tail).</summary>
+    private const int Kept = 500, Shown = 40;
+
+    /// <summary>Lines echoed to the console, where the guest tests read them; then only counts (the serial port is slow).</summary>
+    private const int Echoed = 40;
+    private const string Prompt = "os.net> ";
+
+    private readonly List<string> lines = new();
+    private long first;                                     // lines dropped from the front, for keys
+    private string partial = "";
+    private string command = "";
+    private string title = "Shell";
+    private string name = "shell";
+    private int echoed;
+    private ElementReference commandField;
+    private readonly LineReader input = new();
+    private ShellWriter output;
+    private readonly CancellationTokenSource stopping = new();
+
+    protected override void OnInitialized()
+    {
+        // The view's name (shell, shell-2, …) from its base, /apps/{name}/: which tab a logged line came from.
+        string[] segments = new Uri(Navigation.BaseUri).AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments is ["apps", string view, ..])
+            name = view;
+        title = name == "shell" ? "Shell" : $"Shell {name[(name.LastIndexOf('-') + 1)..]}";
+        output = new ShellWriter(this);
+        _ = RunSessionsAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await commandField.FocusAsync();
+    }
+
+    private Task FocusCommand() => commandField.FocusAsync().AsTask();
+
+    /// <summary>A session after another, as the console's shell does, until the view closes.</summary>
+    private async Task RunSessionsAsync()
+    {
+        while (!stopping.IsCancellationRequested)
+        {
+            try
+            {
+                await Shell.RunSessionAsync(input, output, stopping.Token);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                output.WriteLine($"the session failed: {e.Message}");
+            }
+        }
+    }
+
+    private void SubmitOnEnter(KeyboardEventArgs e)
+    {
+        if (e.Key != "Enter")
+            return;
+        Append(command + "\n");                             // the echo, after the prompt the session wrote
+        input.Add(command);
+        command = "";
+    }
+
+    /// <summary>Text the session or its apps wrote, on the UI thread: complete lines join the list, the rest stays partial.</summary>
+    private void Append(string text)
+    {
+        int start = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] != '\n')
+                continue;
+            string line = partial + text.Substring(start, i - start).TrimEnd('\r');
+            partial = "";
+            start = i + 1;
+            lines.Add(line);
+            if (++echoed <= Echoed)
+                Console.WriteLine($"{name}: {line.Replace(Prompt, "[prompt] ")}");   // the console's own prompt ends a test's read
+            if (lines.Count > Kept)
+            {
+                lines.RemoveAt(0);
+                first++;
+            }
+        }
+        partial += text.Substring(start);
+    }
+
+    public void Dispose()
+    {
+        stopping.Cancel();
+        input.Complete();
+    }
+
+    /// <summary>The command lines submitted, for the session's thread to read (blocking); null once the view closes.</summary>
+    private sealed class LineReader : TextReader
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<string> _lines = new();
+
+        public void Add(string line)
+        {
+            if (!_lines.IsAddingCompleted)
+                _lines.Add(line);
+        }
+
+        public void Complete() => _lines.CompleteAdding();
+
+        public override string ReadLine()
+        {
+            try
+            {
+                return _lines.Take();
+            }
+            catch (InvalidOperationException)
+            {
+                return null;                                // completed: the session ends
+            }
+        }
+    }
+
+    /// <summary>What the session and the apps it runs write, from their threads; shown at the UI thread's next turn, all at once.</summary>
+    private sealed class ShellWriter(Home page) : TextWriter
+    {
+        private readonly System.Text.StringBuilder _pending = new();
+        private bool _scheduled;
+
+        public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+
+        public override void Write(char value) => Write(value.ToString());
+
+        public override void Write(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return;
+            lock (_pending)
+            {
+                _pending.Append(value);
+                if (_scheduled)
+                    return;
+                _scheduled = true;
+            }
+            _ = page.InvokeAsync(Show);
+        }
+
+        public override void Write(ReadOnlySpan<char> buffer) => Write(new string(buffer));
+
+        public override void WriteLine(string value) => Write(value + "\n");
+
+        private void Show()
+        {
+            string text;
+            lock (_pending)
+            {
+                text = _pending.ToString();
+                _pending.Clear();
+                _scheduled = false;
+            }
+            page.Append(text);
+            page.StateHasChanged();
+        }
+    }
+}

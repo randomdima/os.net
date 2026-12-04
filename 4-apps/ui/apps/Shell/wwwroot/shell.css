@@ -1,0 +1,7 @@
+html, body { height: 100%; margin: 0; }
+body { font-family: monospace; background: var(--os-background, #0f172a); color: var(--os-text, #e2e8f0); }
+.shell { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 12px; gap: 8px; }
+.output { flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; font-size: 13px; line-height: 17px; }
+.line { white-space: pre; min-height: 17px; }
+.command { font-family: monospace; font-size: 13px; padding: 6px 8px; border: 1px solid var(--os-border, #334155); border-radius: 6px;
+           background: var(--os-surface, #1e293b); color: var(--os-text, #e2e8f0); }
