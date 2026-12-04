@@ -82,10 +82,10 @@ The old desktop's logic is dropped: its page, panels, settings file and measurem
 
 ### 3.1 How an app's UI reaches a tab
 
-- **A. Screen hand-off** (exists, U5.3). The app takes the whole screen and the desktop waits. Kept only for apps that present through Vulkan themselves (the GPU samples), §4.
+- **A. Screen hand-off** (exists, U5.3). The app takes the whole screen and the desktop waits. Kept only for full screen on request, §4.8 (user, 2026-12-04; until then it was how the GPU samples showed).
 - **B. Apps as components inside the desktop.** The simplest, but the app's types live in the desktop's load context: it cannot unload on its own, its work runs on the desktop's UI thread, and it is not a Blazor app of its own that also runs in a browser.
 - **C. Nested documents fed by the mirror (chosen; Blazor Native as published).** The app renders headless into a private document, the mirror streams its changes as bytes, and the desktop's applier keeps an `iframe`'s nested document. Viewport units, fixed positioning, media queries and root scrolling work in a view as in a window; the frame bounds layout cost; each app has a load context of its own and unloads; and the same element serves web pages later (U6) and the browser's copy of the desktop (local + web).
-- **D. Composited surfaces.** Each app draws into an image the desktop composites. Not one document, input and focus cross by coordinates, and it costs a render target per tab. The fallback if C's costs fail, which N5's measurements make unlikely (a batch encoded and applied in 0.015 ms, a view's layout change in under 1 ms off screen).
+- **D. Composited surfaces.** Each app draws into an image the desktop composites. Not one document, input and focus cross by coordinates, and it costs a render target per tab. The fallback if C's costs fail, which N5's measurements make unlikely (a batch encoded and applied in 0.015 ms, a view's layout change in under 1 ms off screen). **Chosen for apps that present through Vulkan themselves** (the GPU samples; user, 2026-12-04): they have no document to nest, and they are to show in their tab, not take the screen, unless asked to (§4.8).
 
 ### 3.2 How the desktop runs its apps
 
@@ -136,7 +136,7 @@ The desktop and the apps are portable .NET above the platform layer (OS-Plan §3
 - **One composed document, owned by the desktop.** The desktop owns every element shown and the frames that hold views; apps own their state and logic in their private documents. The desktop never calls app code on its UI thread: everything an app sends is bytes applied at the desktop's next frame.
 - **The desktop is a stock Blazor app.** Its components use Blazor's API, HTML and CSS, and its own interfaces for what lies beyond them (the views and their titles, icons and state; shortcuts; the theme; the remote mode). Their native implementations are in its native startup over Blazor Native's public API; their web implementations in its web build. This is the hosting model's contract (Blazor Native's Hosting-Model-Plan §2), as the sample shell shows.
 - **App, view, tab.** An app is an installed Blazor app; a view is one running guest of it, shown in one tab; a tab shows home or one view. An app that serves several tabs at once (the Shell, a session per tab) is added under a name per tab (`shell`, `shell-2`, …), each a guest of its own, as the engine holds one view per name. Each guest is its own load context and engine copy; its memory is measured (DT4).
-- **App manifests.** Each installed app gets a small manifest beside its assembly on `/disk/apps`: title, icon, whether it has a view, whether it has a web build, and whether it may run in several tabs. The build writes it from the project; the home screen shows only apps with a view (in the web mode, with a web build). Apps without a view stay reachable from the Shell; those that present through Vulkan still take the screen by U5.3's hand-off when started.
+- **App manifests.** Each installed app gets a small manifest beside its assembly on `/disk/apps`: title, icon, whether it has a view, whether it has a web build, and whether it may run in several tabs. The build writes it from the project; the home screen shows only apps with a view (in the web mode, with a web build). Apps without a view stay reachable from the Shell; those that present through Vulkan show in their tab (§4.8), which the manifest says (`"surface": true`, DT11).
 
 ### 4.2 Input and lifecycle
 
@@ -156,7 +156,7 @@ The desktop and the apps are portable .NET above the platform layer (OS-Plan §3
 - **The mirror is the desktop's.** It is registered by the desktop's startup when its mode says so, never by an app and never by a variable alone (so the desktop can show its state, Blazor Native W52). One port serves the desktop and every open view.
 - **Remote control of one session.** A viewer's tab switch, click or typing acts on the one desktop and every side follows. Viewer-only state is what a browser keeps: hover, scroll, its viewport and layout.
 - **Shortcuts reach no viewer:** the key filter is native, and browsers keep Ctrl+W and Ctrl+Tab for themselves. Every shortcut's action therefore also has a control in the page (tab close buttons, a new-tab button, the strip itself).
-- **What a viewer cannot see:** an app that took the screen by U5.3's hand-off. The desktop's page says which app has the screen while it does.
+- **What a viewer cannot see:** an app that took the screen by U5.3's hand-off, and a Vulkan app's frames in its tab (§4.8: not mirrored, user, 2026-12-04; the viewer sees the tab's placeholder). The desktop's page says which app has the screen while it does.
 - **Costs with viewers:** each open view is taken and encoded once more per flush while a frame of a viewer shows it (WM5), hidden tabs included; measured with several tabs (DT8).
 
 ### 4.5 Web mode
@@ -177,13 +177,23 @@ The desktop and the apps are portable .NET above the platform layer (OS-Plan §3
 - **The admin service stays minimal and isolated:** nothing here adds to it or depends on it, and it depends on nothing here. Its only change is losing its page (DT9).
 - **Isolation untouched.** P9's paths are not changed or used. Views carry only bytes, which is what would let apps move out of the desktop's os.net app later.
 
+### 4.8 Apps that present through Vulkan (user, 2026-12-04)
+
+The GPU samples (Triangle, Cubes, Textures, Mandelbrot) present through a VK_KHR_display swapchain, whose port is the screen's lease (`vkCreateSwapchainKHR` → `IScreen.TryAcquire`). Started from the desktop they took the whole screen by U5.3's hand-off. They are to show in their tab instead, full screen only on request; mirroring them is not expected.
+
+- **The app's screen is the tab's.** The desktop starts such an app with a screen of its own (an `IScreen` the starter gives, `AppStartOptions`), whose lease is a port onto the tab: the tab's size in device pixels as the mode and requested size, frames copied into its rows (`CanScanOut` false), each present handed to the desktop. The Vulkan front end presents through the calling app's screen rather than the system's, and VK_KHR_display reports that screen's mode, so the samples run unmodified. Without a given screen nothing changes.
+- **Copy first** (user, 2026-12-04): the port's rows are the frame; the desktop gives each presented frame to the engine as a live image (DN8), which uploads it when it changed. About 4 MB a frame at 1280 × 800. Sharing the swapchain's images with the desktop's renderer without a copy (both are in the kernel's Vulkan front end) is a later stage, taken up if the copy's cost shows in DT11's measurements.
+- **The tab follows the app, the app follows the tab.** A tab's resize requests the new size (`ModeRequested`), and the swapchain is recreated as on a display's resize. A hidden tab's port holds presents (its next refresh waits until shown), so a hidden sample draws nothing. Closing the tab stops the app; the app's end shows its exit and output as a tab without a view does today, with Reopen.
+- **Full screen on request** (user, 2026-12-04): a control in the tab and a desktop shortcut (F11) switch the same port to a real lease of the screen, requesting the screen's size; the same key, or Esc, gives it back into the tab. The swapchain is recreated, never lost, so the app is not told. Input goes to the app while full screen, as with U5.3; the return-to-console chord is unchanged.
+- **Input in the tab:** none for now. The samples read none; routing keys and pointer to an app whose tab has focus is an open decision (§8).
+
 ## 5. Stages
 
 Stage IDs are new here (DT, the desktop). Blazor Native's bugs found for the desktop are DN, §5.1.
 
 ### 5.1 Blazor Native bugs the desktop depends on
 
-Found in the review of 2026-12-04 and fixed in Blazor Native, under its own instructions (its Tech-Debt holds them; the fixes were taken up there on 2026-12-04, so DT0 did not raise them again); the files named are Blazor Native's. os.net takes the fixes by pinning the package version that has them.
+DN1–DN7 were found in the review of 2026-12-04 and fixed in Blazor Native, under its own instructions; DN8, a missing feature, was added with §4.8 and is raised there the same way (its Tech-Debt holds them; the fixes were taken up there on 2026-12-04, so DT0 did not raise them again); the files named are Blazor Native's. os.net takes the fixes by pinning the package version that has them.
 
 | ID | Bug | Effect | Before |
 |---|---|---|---|
@@ -194,6 +204,7 @@ Found in the review of 2026-12-04 and fixed in Blazor Native, under its own inst
 | DN5 | "Hung" is reported while events keep coming, whatever the guest answers | Continuous pointer input reports a working app as hung | DT8 |
 | DN6 | A view's icon is an absolute URL on the engine's internal origin (W51) | The desktop's tab icons are broken in a viewer | DT7 |
 | DN7 | The mirror's start catches only two exception types from listing network interfaces | On a runtime whose listing throws otherwise (os.net's is unverified), the desktop fails to start | DT7 |
+| DN8 | Missing feature: no element shows pixels the host changes. An image's decoded pixels never change once placed (`ImageStore`), so a Vulkan app's frames cannot be shown in a tab (§4.8). Wanted: a live image the host registers by name, its pixels and size set from any thread with a version, shown by an `img` that names it (the scheme the engine's), uploaded again when the version changes, laid out again only when the size does; a viewer of the mirror gets a placeholder | Vulkan apps cannot show in their tab | DT11 |
 
 ### 5.2 os.net stages
 
@@ -210,7 +221,11 @@ Found in the review of 2026-12-04 and fixed in Blazor Native, under its own inst
 | DT8 | Failure and load (after DN5): an app throwing, sending garbage, hanging, flooding; many tabs; viewers flooding, stalled and reconnecting; measurements (boot to first frame, open-to-first-view latency, widget ticks, view changes, idle CPU, memory after opening and closing views many times, frame times with 0, 1 and 4 viewers) | Venus steps for each failure; budgets met or revised with the user; results here and System-UI-Plan's closing note |
 | DT9 | Web mode: the web desktop service (a system app on Kestrel, its own port) with the HTTP API for the system contracts and the web builds; the contracts' HTTP clients; the desktop's view interface over the browser's frames; web builds of the desktop and the apps that have one; the mode in the settings and an image. Then the admin service's page removed, its routes for tools kept, and Remote-Diagnostics-Plan and Tech-Debt S93 updated | Tier: headless Chromium on the development machine opens the web desktop, sees the machine's apps and status, opens Calculator (web build), a Shell session that runs `run hello` on the machine and System Monitor's live log; the local desktop's VNC frame unchanged meanwhile, and the same with the desktop stopped; `osnet-remote` and the tiers that call the admin service pass unchanged after its page goes; unit tests of the clients against the API on stock .NET. U5 closes |
 
-**Order.** DT1, DT2 and DT5's and DT6's host contracts need no engine fix and start at once. DT3 waits for DN1–DN3, DT7 for DN4, DN6 and DN7, DT8 for DN5. DT9 depends on DT5's and DT6's contracts and may split (the API and clients, then the web desktop and builds) when it starts.
+| DT10 | An app's own screen (§4.8): `AppStartOptions` gives the started app an `IScreen`; the Vulkan front end's swapchains and VK_KHR_display use the calling app's screen; a port over rows in memory for the desktop to lend, with a requested size it can change and presents it can hold | Kernel self-test: Triangle started with a 640 × 400 memory screen presents frames into it that `TriangleModel.Check` accepts, a size change recreates its swapchain at the new size, held presents block it, and the system screen's lease is never taken (the desktop's not suspended) |
+| DT11 | Vulkan apps in their tab (after DN8 and DT10): manifests' `"surface": true` (the GPU samples); the tab's live image fed from the port, sized to the tab in device pixels and following its resizes; a hidden tab holding presents; Stop and close; the end, exit and output as for a tab without a view; the placeholder in a viewer | DesktopTests over a fake app that draws into the screen it is given; Venus step: `triangle` from home stays in its tab, the triangle's pixels inside the tab and the sidebar's and strip's unchanged through VNC, Ctrl+Tab away and back, the window resized, Ctrl+W stopping it; frame times and the copy's cost measured, in the guest and on the device |
+| DT12 | Full screen on request (§4.8): the tab's control and F11 switch the port to the screen's lease and back; Esc returns; input to the app while full screen | Venus step: F11 → the triangle covers the screen, F11 → back in its tab, the desktop's frame intact; the chord to the console from full screen; on the device |
+
+**Order.** DT1, DT2 and DT5's and DT6's host contracts need no engine fix and start at once. DT3 waits for DN1–DN3, DT7 for DN4, DN6 and DN7, DT8 for DN5. DT10 starts at once; DT11 waits for DN8 and DT10, DT12 for DT11. DT9 depends on DT5's and DT6's contracts and may split (the API and clients, then the web desktop and builds) when it starts.
 
 ## 6. Risks and failure modes
 
@@ -225,6 +240,7 @@ Found in the review of 2026-12-04 and fixed in Blazor Native, under its own inst
 - **People lose the admin page before the web desktop replaces it** if the order slips. Mitigation: the page goes in DT9 only after the web desktop's tier shows the Shell, the state and the log.
 - **Per-app metrics are hard to attribute:** apps share one GC heap and threads may be borrowed, and views count as the desktop. Report what is attributable honestly; live heap per app is not promised.
 - **Wall-clock time and time zone** for the clock: verified in DT1 (§9). The wall time is the CMOS clock read once at boot as UTC and advanced by the TSC (`RealTimeClock`; 0.188 % slow on the device, Tech-Debt S126); the time zone is missing (the runtime's local zone is UTC on os.net), so the clock shows UTC and says so. DT6 was to add the zone to the settings store; it did not (§9, "DT5 and DT6, the apps"): os.net carries no time zone database, so no zone could be applied but a fixed offset without daylight saving (Tech-Debt S147). A firmware that keeps the CMOS clock in local time (Windows' habit) would need a setting too.
+- **Copying Vulkan apps' frames** (§4.8): each frame is copied out of the swapchain's image into the port's rows, then uploaded to the desktop's renderer, and the desktop's document repaints at the app's rate while its tab shows. On Venus, where host-visible memory is the slow path, that may cap a sample well under the display's rate. Mitigation: measured in DT11; the copy-free path is the fallback (§8).
 - **Reopening memory:** views open and close often, each loading and unloading a guest's context. U5.6's flat-memory check is repeated in DT8 with views.
 - **The Venus suite's desktop steps** are rewritten in DT1, in the same commit as the old page's removal.
 
@@ -255,6 +271,8 @@ Found in the review of 2026-12-04 and fixed in Blazor Native, under its own inst
 - **Links inside a view** stay in the tab (the guest navigates; N6); links to other apps or the web are U6's concern.
 - ~~**The remote mode changed live or at the desktop's start** (DT7), and the port numbers of the mirror and the web desktop service beside the admin service's 8081.~~ Decided in DT7: at the desktop's start, the widget showing a stored change as the next start's (§9); the mirror on 8082, the web desktop service on 8083 (DT6's defaults).
 - **One HTTP stack again:** move the mirror under Kestrel when WM6 offers it, or keep its own server; and whether the web desktop service also fronts the mirror on its port.
+- **Input to a Vulkan app in its tab** (§4.8): keys and pointer routed to the app while its tab has focus, translated into its port's coordinates; taken up when an app that reads input runs in a tab.
+- **Vulkan apps' frames without a copy** (§4.8): the swapchain's images shared with the desktop's renderer through the front end; taken up if DT11's measurements call for it.
 - **Boot default:** whether the `desktop` image becomes the default boot, after DT8's boot-to-first-frame numbers (System-UI-Plan §8's question, again).
 
 ## 9. Results
