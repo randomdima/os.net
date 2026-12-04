@@ -140,7 +140,7 @@ namespace OsNet.Kernel.Execution
             // NativeAOT's runtime starts the finalizer thread at startup; it runs CoreLib's finalizer loop.
             Runtime.Finalization.EnableRequests(universe.Finalizers, trusted: !universe.IsIsolated);
             void* finalizerLoop = MethodEntryPoints.Code(universe.CoreLibMethod("System.Runtime", "__Finalizer", "ProcessFinalizers"));
-            Threading.Scheduler.Create(&RunFinalizerLoop, finalizerLoop, joinable: false, universe: universe.Id, pool: universe.Pool);
+            Threading.Scheduler.Create(&RunFinalizerLoop, finalizerLoop, joinable: false, universe: universe.Id, pool: universe.Pool, owner: universe.Id);
 
             // Contains an exception nothing handles on any app thread to its app (Tech-Debt C28).
             MethodDesc install = universe.OsNetRuntimeType("AppHost")?.GetMethod("InstallUnhandledExceptionHandler"u8, null);

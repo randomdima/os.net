@@ -46,7 +46,7 @@ namespace OsNet.Kernel.Threading
     /// <remarks>
     /// The first two fields are read by 1-boot/machine/boot/entry.S (TCB_ExInfoHead); keep them in place.
     /// </remarks>
-    [StructLayout(LayoutKind.Explicit, Size = 0x1A0)]
+    [StructLayout(LayoutKind.Explicit, Size = 0x1D0)]
     internal unsafe struct ThreadControlBlock
     {
         /// <summary>Stack pointer saved by osnet_switch_context while the thread is not running.</summary>
@@ -140,6 +140,18 @@ namespace OsNet.Kernel.Threading
         [FieldOffset(0x158)] public Runtime.GcAllocContext EngineAllocContext;
         /// <summary>Nested <c>EngineAllocations</c> scopes: the contexts are swapped while it is nonzero.</summary>
         [FieldOffset(0x198)] public int EngineAllocationDepth;
+        /// <summary>
+        /// What the thread's CPU time and allocations are charged to, as the host numbers it (its app's id; 0 the system's,
+        /// -1 once charged at exit). Changed only under the thread list's lock (<see cref="Scheduler.SetOwner"/>).
+        /// </summary>
+        [FieldOffset(0x1A0)] public int Owner;
+        /// <summary>Time the thread ran until it was last switched away from, interrupt handlers it was interrupted by included.</summary>
+        [FieldOffset(0x1A8)] public ulong RunNanoseconds;
+        /// <summary>When it was last switched to, in nanoseconds since boot.</summary>
+        [FieldOffset(0x1B0)] public ulong RunningSince;
+        /// <summary><see cref="RunNanoseconds"/> and its allocated bytes when <see cref="Owner"/> last changed: what is charged to an owner starts there.</summary>
+        [FieldOffset(0x1B8)] public ulong OwnerRunBase;
+        [FieldOffset(0x1C0)] public long OwnerAllocatedBase;
     }
 
     /// <summary>FIFO of threads (a wait queue or a run queue), guarded by its owner's <see cref="SpinLock"/>.</summary>

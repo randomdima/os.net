@@ -181,6 +181,40 @@ namespace OsNet.Host
             return ok;
         }
 
+        [DllImport("osnet", EntryPoint = "OsNetHost_Cpuid")]
+        private static extern void CpuidNative(uint leaf, uint subleaf, uint* registers);
+
+        /// <summary>CPUID <paramref name="leaf"/> on the calling CPU.</summary>
+        public static (uint Eax, uint Ebx, uint Ecx, uint Edx) Cpuid(uint leaf, uint subleaf = 0)
+        {
+            uint* r = stackalloc uint[4];
+            CpuidNative(leaf, subleaf, r);
+            return (r[0], r[1], r[2], r[3]);
+        }
+
+        [DllImport("osnet", EntryPoint = "OsNetHost_ThreadUsage")]
+        private static extern int ThreadUsageNative(int owner, ulong* values, int count);
+
+        /// <summary>
+        /// What the scheduler charged to <paramref name="owner"/> (an app's id; 0 the system's shared threads): its live threads,
+        /// the CPU time and allocated bytes of its threads, exited ones included, and how many exited; false if unavailable.
+        /// </summary>
+        public static bool ThreadUsage(int owner, out int threads, out long cpuNanoseconds, out long allocatedBytes, out int exited)
+        {
+            ulong* v = stackalloc ulong[4];
+            bool ok = ThreadUsageNative(owner, v, 4) == 4;
+            (threads, cpuNanoseconds, allocatedBytes, exited) = ok ? ((int)v[0], (long)v[1], (long)v[2], (int)v[3]) : (0, 0L, 0L, 0);
+            return ok;
+        }
+
+        /// <summary>Charges the calling thread to app <paramref name="owner"/> from now on; what it did before stays with its previous owner.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_SetThreadOwner")]
+        public static extern void SetThreadOwner(int owner);
+
+        /// <summary>Forgets what exited threads left with app <paramref name="owner"/>: its usage is no longer asked for.</summary>
+        [DllImport("osnet", EntryPoint = "OsNetHost_ForgetThreadOwner")]
+        public static extern void ForgetThreadOwner(int owner);
+
         /// <summary>0: start a new window of the nucleus's sampling profiler; 1: report it to the nucleus log and stop.</summary>
         [DllImport("osnet", EntryPoint = "OsNetHost_Profile")]
         public static extern void Profile(int action);

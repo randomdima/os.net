@@ -25,7 +25,7 @@ namespace OsNet.Kernel.Threading
     /// A thread interrupted by the timer keeps its full register and extended state in the interrupt frame on its own
     /// stack; a switch is a callee-saved register swap (osnet_switch_context).</para>
     /// </remarks>
-    internal static unsafe class Scheduler
+    internal static unsafe partial class Scheduler
     {
         /// <remarks>Large enough for RyuJIT, which any thread entering not-yet-compiled app code runs on.</remarks>
         public const ulong DefaultStackBytes = 256 * 1024;
@@ -200,12 +200,14 @@ namespace OsNet.Kernel.Threading
         /// <param name="joinable">If true, exactly one <see cref="Join"/> must follow; it releases the thread.</param>
         /// <param name="universe">The type universe the thread runs code of (<see cref="ThreadControlBlock.UniverseId"/>).</param>
         /// <param name="pool">That universe's thread pool; null for the trusted one.</param>
+        /// <param name="owner">What the thread's time and allocations are charged to (<see cref="ThreadControlBlock.Owner"/>).</param>
         public static ThreadControlBlock* Create(delegate*<void*, void> entry, void* argument, bool joinable,
-            ulong stackBytes = DefaultStackBytes, ThreadRole role = ThreadRole.Nucleus, int universe = 0, PoolDomain* pool = null)
+            ulong stackBytes = DefaultStackBytes, ThreadRole role = ThreadRole.Nucleus, int universe = 0, PoolDomain* pool = null, int owner = 0)
         {
             ThreadControlBlock* thread = CreateCore(entry, argument, joinable, role, stackBytes);
             thread->UniverseId = universe;
             thread->Pool = pool;
+            thread->Owner = owner;
             ulong flags = SaveFlagsAndDisable();
             thread->Cpu = PerCpu.This->Index;
             MakeReady(thread, woken: false);
@@ -308,6 +310,7 @@ namespace OsNet.Kernel.Threading
         {
             SaveFlagsAndDisable();
             ThreadControlBlock* self = Current;
+            Exited(self);
             Runtime.GcEnvironment.RetireAllocContext(self);
             self->JoinLock.AcquireWithInterruptsOff();
             self->State = ThreadState.Exited;
@@ -526,6 +529,8 @@ namespace OsNet.Kernel.Threading
                 EndHalt(cpu);
 
             ulong now = Tsc.NanosecondsSinceBoot;
+            previous->RunNanoseconds += now - previous->RunningSince;
+            next->RunningSince = now;
             cpu->SliceEnd = now + (next->InheritedSlice != 0 ? next->InheritedSlice : QuantumNanoseconds);
             next->InheritedSlice = 0;
             next->State = ThreadState.Running;

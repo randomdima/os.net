@@ -81,7 +81,7 @@ namespace OsNet.Kernel.Execution
             var run = new MainRun { Universe = universe, Words = words, BaseDirectory = new string(baseDirectory, 0, baseDirectoryLength) };
             GCHandle handle = GCHandle.Alloc(run);
             ThreadControlBlock* thread = Scheduler.Create(&RunMain, (void*)GCHandle.ToIntPtr(handle), joinable: true,
-                Memory.KernelAddressSpace.MaxStackBytes, ThreadRole.App, universe.Id, universe.Pool);
+                Memory.KernelAddressSpace.MaxStackBytes, ThreadRole.App, universe.Id, universe.Pool, owner: universe.Id);
             Scheduler.Join(thread);
             handle.Free();
             return universe.Shared.Crashed ? 255 : run.ExitCode;

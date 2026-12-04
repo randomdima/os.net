@@ -7,7 +7,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using OsNet.Apps;
 using OsNet.Devices;
-using OsNet.Drivers.Pci;
 using OsNet.Network;
 using OsNet.Power;
 
@@ -19,8 +18,8 @@ namespace OsNet.Host
     /// (<see cref="IShell"/>, System-UI-Plan.md U5.1) captures the output of the apps it runs into its writer.
     /// </summary>
     internal sealed class ShellSession(IAppManager apps, IPowerControl power, IConfiguration configuration, IHostApplicationLifetime lifetime,
-        PciDeviceList devices, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input, InputDevices inputDevices,
-        VirtualHid virtualHid, ISystemStatus status, ReloadParticipants reload, TextReader reader = null, TextWriter writer = null)
+        SystemInformationService information, IAppMetrics metrics, NetworkStack network, DnsResolver resolver, GpuCommands gpu, InputService input,
+        InputDevices inputDevices, VirtualHid virtualHid, ISystemStatus status, ReloadParticipants reload, TextReader reader = null, TextWriter writer = null)
     {
         public const string Prompt = "os.net> ";
 
@@ -59,7 +58,7 @@ namespace OsNet.Host
                     _output.WriteLine("  apps        list the apps (ramdisk and /disk/apps)");
                     _output.WriteLine("  run APP ..  run an app with arguments and report its exit code (-i APP: isolated)");
                     _output.WriteLine("  start APP . start an app in the background (-i APP: isolated)");
-                    _output.WriteLine("  ps          list the running apps");
+                    _output.WriteLine("  ps          list the running apps: state, time up, descriptors, threads, CPU time and bytes allocated on their threads");
                     _output.WriteLine("  stop ID     stop a running app (by id or name)");
                     _output.WriteLine("  echo TEXT   print TEXT");
                     _output.WriteLine("  log L TEXT  write TEXT to the log at level L (info, warn, fail, crit): marks for scripts and remote checks");
@@ -69,6 +68,7 @@ namespace OsNet.Host
                     _output.WriteLine("  uptime      time since boot");
                     _output.WriteLine("  cpu         busy CPU time, context switches, wake IPIs and timer interrupts since boot");
                     _output.WriteLine("  status      uptime, memory used and free, the managed heap, the network (what the system UI shows)");
+                    _output.WriteLine("  sysinfo     the machine and what it runs: CPU, memory, PCI devices, GPUs, display, network, image, runtime");
                     _output.WriteLine("  sleep S     wait S seconds (scripts)");
                     _output.WriteLine("  gc [reset]  collections, pauses and fragmentation since the last reset");
                     _output.WriteLine("  jitcache    the JIT code cache: methods linked from cache images and compiled");
@@ -166,8 +166,11 @@ namespace OsNet.Host
                     ShowConfiguration(argument);
                     return true;
                 case "devices":
-                    foreach (PciDevice device in devices.Devices)
-                        _output.WriteLine($"  {device.Function}{(device.Driver != null ? $"  {device.Driver} {device.Name}" : "")}");
+                    foreach (PciDeviceInformation device in information.PciDevices())
+                        _output.WriteLine("  " + Describe(device));
+                    return true;
+                case "sysinfo":
+                    ShowInformation();
                     return true;
                 case "gpu":
                     gpu.Run(argument, _output);
@@ -326,9 +329,41 @@ namespace OsNet.Host
 
         private void ListRunning()
         {
-            _output.WriteLine($"  {"ID",4}  {"NAME",-16} {"STATE",-10} {"UP",9}  FDS");
-            foreach (IRunningApp app in apps.Running)
-                _output.WriteLine($"  {app.Id,4}  {app.Name,-16} {app.State,-10} {(Environment.TickCount64 - app.StartedAt) / 1000.0,8:F1}s  {app.OpenDescriptors}{(app.Isolated ? "  isolated" : "")}");
+            AppMetrics sample = metrics.Sample();
+            _output.WriteLine($"  {"ID",4}  {"NAME",-16} {"STATE",-10} {"UP",9} {"FDS",4} {"THREADS",7} {"CPU",10} {"ALLOCATED",11}");
+            foreach (AppUsage app in sample.Apps)
+                _output.WriteLine($"  {app.Id,4}  {app.Name,-16} {app.State,-10} {(Environment.TickCount64 - app.StartedAt) / 1000.0,8:F1}s {app.OpenDescriptors,4} " +
+                    $"{app.Threads,7} {app.CpuNanoseconds / 1e9,9:F2}s {app.AllocatedBytes >> 10,7} KiB{(app.Isolated ? "  isolated" : "")}");
+            AppUsage system = sample.System;
+            _output.WriteLine($"  {"",4}  {"(system)",-16} {"",-10} {"",9} {"",4} {system.Threads,7} {system.CpuNanoseconds / 1e9,9:F2}s {system.AllocatedBytes >> 10,7} KiB");
+        }
+
+        /// <summary>A PCI function as <c>devices</c> has always shown it.</summary>
+        private static string Describe(PciDeviceInformation device)
+            => $"{device.Address} {device.VendorId:x4}:{device.DeviceId:x4} class {device.ClassCode >> 16:x2}.{device.ClassCode >> 8 & 0xFF:x2}.{device.ClassCode & 0xFF:x2}" +
+               (device.Driver != null ? $"  {device.Driver} {device.Name}" : "");
+
+        private void ShowInformation()
+        {
+            SystemInformation info = information.Read();
+            ProcessorInformation cpu = info.Processor;
+            _output.WriteLine($"  cpu: {cpu.Model} ({cpu.Vendor}, family {cpu.Family:x}h model {cpu.ModelNumber:x}h stepping {cpu.Stepping}), {cpu.Processors} CPUs, JIT code at {cpu.InstructionSet}");
+            _output.WriteLine($"  memory: {info.MemoryBytes >> 20} MiB");
+            foreach (PciDeviceInformation device in info.PciDevices)
+                _output.WriteLine($"  pci: {Describe(device)}  ({device.Kind})");
+            foreach (GpuInformation gpu in info.Gpus)
+                _output.WriteLine($"  gpu: {gpu.Address} {gpu.VendorId:x4}:{gpu.DeviceId:x4}, driver {gpu.Driver ?? "none"}");
+            _output.WriteLine($"  vulkan: {info.VulkanBackend ?? "no backend"}");
+            DisplayInformation display = info.Display;
+            _output.WriteLine(display == null ? "  display: none"
+                : $"  display: {display.Width}x{display.Height} at {display.RefreshMillihertz / 1000.0:F3} Hz" +
+                  (display.Identity is { } identity ? $", {identity.Name ?? "unnamed"}, {identity.WidthMillimetres}x{identity.HeightMillimetres} mm" : ", no EDID"));
+            NetworkInformation net = info.Network;
+            _output.WriteLine(net == null ? "  network: loopback only"
+                : $"  network: {net.Driver ?? "?"} {net.MacAddress}, address {net.Address ?? "none yet"}" +
+                  (net.Address != null ? $" mask {net.SubnetMask} gateway {net.Gateway} dns {net.DnsServer}" : ""));
+            _output.WriteLine($"  software: {info.OperatingSystem}, image {info.ImageBuild ?? "unstamped"} from {info.ImageSource ?? "unknown"}, {info.RuntimeVersion}");
+            _output.WriteLine($"  boot: {info.BootId}, reload {info.ReloadBoot}, up {info.UptimeNanoseconds / 1e9:F1} s");
         }
 
         private void StopApp(string id)

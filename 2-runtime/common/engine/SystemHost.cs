@@ -213,6 +213,41 @@ namespace OsNet.Kernel.Execution
         }
 
         /// <summary>
+        /// OsNetHost_ThreadUsage: owner <paramref name="owner"/>'s live threads, nanoseconds they ran, bytes they allocated
+        /// (exited threads' included in both) and exited threads, in that order, as many as <paramref name="count"/> holds.
+        /// </summary>
+        /// <returns>How many were written.</returns>
+        public static int ThreadUsage(int owner, ulong* values, int count)
+        {
+            Threading.Scheduler.OwnerUsage(owner, out int threads, out ulong run, out long allocated, out int exited);
+            ulong* all = stackalloc ulong[4];
+            all[0] = (ulong)threads;
+            all[1] = run;
+            all[2] = (ulong)allocated;
+            all[3] = (ulong)exited;
+            int written = count < 4 ? count : 4;
+            for (int i = 0; i < written; i++)
+                values[i] = all[i];
+            return written;
+        }
+
+        /// <summary>OsNetHost_Cpuid: CPUID leaf <paramref name="leaf"/>, subleaf <paramref name="subleaf"/>, on the calling CPU, as EAX, EBX, ECX, EDX.</summary>
+        public static void Cpuid(uint leaf, uint subleaf, uint* registers)
+        {
+            Arch.X64.CpuidResult result = Arch.X64.Cpu.Cpuid(leaf, subleaf);
+            registers[0] = result.Eax;
+            registers[1] = result.Ebx;
+            registers[2] = result.Ecx;
+            registers[3] = result.Edx;
+        }
+
+        /// <summary>OsNetHost_SetThreadOwner: charges the calling thread to <paramref name="owner"/> from now on (an app's first thread).</summary>
+        public static void SetThreadOwner(int owner) => Threading.Scheduler.SetOwner(owner);
+
+        /// <summary>OsNetHost_ForgetThreadOwner: drops what exited threads left with <paramref name="owner"/>.</summary>
+        public static void ForgetThreadOwner(int owner) => Threading.Scheduler.ForgetOwner(owner);
+
+        /// <summary>
         /// OsNetHost_Memory: bytes of physical memory the frame allocator manages, bytes of it free now, and the fewest free
         /// since boot, in that order, as many as <paramref name="count"/> holds.
         /// </summary>

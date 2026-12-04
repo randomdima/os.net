@@ -1,4 +1,7 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Configuration;
 using OsNet.Apps;
 using OsNet.Network;
@@ -37,6 +40,18 @@ namespace OsNet.Host
                 TrialSeconds = configuration.GetValue("reload:trial", 0),
                 TrialSecondsLeft = Nucleus.ReloadTrial(),
             };
+        }
+    }
+
+    /// <summary>Samples <see cref="ISystemStatus"/> into <see cref="StatusHistory"/> once a second from the host's start.</summary>
+    internal sealed class StatusSampler(ISystemStatus status, StatusHistory history) : BackgroundService
+    {
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(ISystemStatusHistory.IntervalMilliseconds));
+            do
+                history.Add(status.Sample());
+            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
         }
     }
 }

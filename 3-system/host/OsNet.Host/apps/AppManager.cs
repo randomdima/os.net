@@ -69,10 +69,19 @@ namespace OsNet.Host.Apps
             {
                 lock (_running)
                 {
-                    _running.RemoveAll(app => app.State == AppState.Unloaded);
+                    _running.RemoveAll(Gone);
                     return _running.ToArray();
                 }
             }
+        }
+
+        /// <summary>An unloaded app leaves the list, and the scheduler forgets what its threads were charged.</summary>
+        private static bool Gone(RunningApp app)
+        {
+            if (app.State != AppState.Unloaded)
+                return false;
+            Nucleus.ForgetThreadOwner(app.Id);
+            return true;
         }
 
         public IRunningApp Find(string id)
@@ -223,6 +232,9 @@ namespace OsNet.Host.Apps
             services.AddSingleton<IShell>(_ => _hostServices.GetRequiredService<ShellSessions>());     // late: the shell needs the app manager
             services.AddSingleton(_ => _hostServices.GetRequiredService<ISystemStatus>());
             services.AddSingleton(_ => _hostServices.GetRequiredService<ILogHistory>());
+            services.AddSingleton(_ => _hostServices.GetRequiredService<ISystemInformation>());
+            services.AddSingleton(_ => _hostServices.GetRequiredService<ISystemStatusHistory>());
+            services.AddSingleton(_ => _hostServices.GetRequiredService<IAppMetrics>());
             return services;
         }
 

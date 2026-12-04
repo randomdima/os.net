@@ -43,7 +43,9 @@ namespace OsNet.Kernel.Execution
             ulong stackBytes = (ulong)stackSize > Scheduler.DefaultStackBytes ? (ulong)stackSize : Scheduler.DefaultStackBytes;
             if (stackBytes > KernelAddressSpace.MaxStackBytes)
                 stackBytes = KernelAddressSpace.MaxStackBytes;      // committed on demand anyway: the size only bounds growth
-            Scheduler.Create(&Run, start, joinable: false, stackBytes, ThreadRole.App, universe.Id, universe.Pool);
+            // An isolated universe's threads all run for its one app; a trusted thread works for whoever created it until told otherwise.
+            int owner = universe.IsIsolated ? universe.Id : Scheduler.Current->Owner;
+            Scheduler.Create(&Run, start, joinable: false, stackBytes, ThreadRole.App, universe.Id, universe.Pool, owner);
             return true;
         }
 

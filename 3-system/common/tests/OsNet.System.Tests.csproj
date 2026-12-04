@@ -12,6 +12,8 @@
     <Compile Include="../../host/OsNet.Host/input/InputService.cs" Link="Host/InputService.cs" />
     <Compile Include="../../host/OsNet.Host/input/VirtualHid.cs" Link="Host/VirtualHid.cs" />
     <Compile Include="../../host/OsNet.Host/graphics/DisplaySettingsService.cs" Link="Host/DisplaySettingsService.cs" />
+    <Compile Include="../../host/OsNet.Host/core/SystemFacts.cs" Link="Host/SystemFacts.cs" />
+    <Compile Include="../../host/OsNet.Host/core/StatusHistory.cs" Link="Host/StatusHistory.cs" />
   </ItemGroup>
 
   <ItemGroup>

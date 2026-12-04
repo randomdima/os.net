@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Spins and allocates on threads of its own, then on the thread pool, then holds: what the host's app metrics charge
+       to an app and what they leave to the system (Desktop-Plan.md DT5; host.app_metrics). -->
+  <PropertyGroup>
+    <AssemblyName>busy</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>DiskApp</OsNetImage>
+  </PropertyGroup>
+</Project>

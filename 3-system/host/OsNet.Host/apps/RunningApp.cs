@@ -89,6 +89,7 @@ namespace OsNet.Host.Apps
         private void Main()
         {
             ThreadRoles.Set(ThreadRoles.Role.App);
+            Nucleus.SetThreadOwner(Id);
             int exitCode;
             using (App.Enter(this))
             {
@@ -109,6 +110,7 @@ namespace OsNet.Host.Apps
                     exitCode = IAppManager.Crashed;
                 }
             }
+            Nucleus.SetThreadOwner(0);       // what ending the app costs is the host's, and nothing is charged to it after its unload
             _manager.Ended(this, exitCode);
         }
 

@@ -42,12 +42,18 @@ namespace OsNet.Kernel.Threading
 
         private static PoolDomain* DomainOf(ThreadControlBlock* thread) => thread->Pool != null ? thread->Pool : Trusted;
 
-        /// <summary>OsNetApps_SetThreadRole: what the calling thread is for.</summary>
+        /// <summary>
+        /// OsNetApps_SetThreadRole: what the calling thread is for. Any role but an app's makes it a shared thread, charged
+        /// to its universe (the system's for the trusted one, whichever app created it: Scheduler.SetOwner).
+        /// </summary>
         public static void SetRole(int role)
         {
             if ((uint)role > (uint)ThreadRole.Service)
                 return;
-            Scheduler.Current->Role = (ThreadRole)role;
+            ThreadControlBlock* self = Scheduler.Current;
+            self->Role = (ThreadRole)role;
+            if (role != (int)ThreadRole.App)
+                Scheduler.SetOwner(self->UniverseId);
         }
 
         /// <summary>OsNetApps_ExpectWait: the calling thread's next user-level wait is a sleep or an I/O wait.</summary>
