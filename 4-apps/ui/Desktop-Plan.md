@@ -1,0 +1,262 @@
+# os.net — Desktop plan: a tabbed desktop of app views, local and remote (UI-Plan U5, after U5.7)
+
+The system UI becomes a browser-shaped desktop: a strip of tabs, each showing an app's view or the home screen, and a sticky sidebar of system widgets, all one HTML document drawn by Blazor Native. The desktop is a stock Blazor app, and its apps are stock Blazor apps on the same site (`/apps/{name}/`), each shown in a tab through Blazor Native's nested documents and mirror, used as published. The desktop runs in one of three modes, chosen by configuration: local only, local with a remote mirror (a browser shows and drives the same live desktop), or local with a remote web desktop (a browser runs its own copy of the desktop and the apps, talking to the machine over HTTP).
+
+This plan replaces the desktop's page (System-UI-Plan U5.2–U5.5) and the desktop's half of the app panels (Panels-Plan U5.10–U5.12): a panel becomes a tab's view, shown full size. The engine's half of the panels (U5.8–U5.9) is done in Blazor Native as its Mirror-Plan N1–N6 (§1). U5 closes after this plan's last stage.
+
+Asked for by the user on 2026-12-03; the remote modes added on 2026-12-04, after Blazor Native's web mirror (its `common/Web-Mirror-Plan.md`, WM1–WM5). The engine is used as it is (user, 2026-12-04): what the desktop needs is Blazor Native's `common/Embedding-Requirements.md`, approved and met; what the review of 2026-12-04 found are Blazor Native's own bugs, raised there (§5.1).
+
+## 1. Problem: what exists, and what is missing
+
+Verified against both repositories on 2026-12-04 (line numbers drift).
+
+### 1.1 os.net
+
+- **The desktop is one page** (`4-apps/ui/apps/Desktop`, the app `desktop`):
+  - `DesktopRoot.razor`: the installed apps with a filter, the running apps with Stop, the selected app's captured output, and an inline settings panel (theme, keyboard layout, display scale) that writes `/disk/config/desktop.conf` itself;
+  - `TerminalPanel.razor`: a shell session over `IShell.RunSessionAsync`, shown as DOM lines;
+  - `StatusLine.razor`: `ISystemStatus.Sample()` once a second, in the header;
+  - `Measure.cs`: the `--measure` script and frame causes (U5.6);
+  - the page's style sheet is a string in `Program.cs`.
+
+  It is tested by `4-apps/ui/tests/unit/DesktopTests.cs` and driven by keys in the Venus suite (`common/tests/system/Steps.cs`, `Interaction.cs`, `Vnc.cs`). No image definition boots into it: it starts with `Apps.Start=desktop`.
+- **An app with a UI takes the whole screen.** Each UI app runs its own `UiHost` on its own screen lease, and the desktop hands the screen over and back (U5.3).
+- **Apps** are started by `IAppManager.Start` in a load context and scope of their own (D14), share objects of shared types and reach each other's services through revocable proxies (D34). Each app loads its own copy of Blazor Native's assemblies.
+- **What the host tells apps about the machine** is `ISystemStatus` (uptime, processors, busy time, memory, heap, collections, network address, image build), `IAppManager` (installed and running apps, their state, start time, open descriptors, captured output) and `ILogHistory`. Missing:
+  - per-app CPU time and memory: the scheduler and the one GC heap are not attributed to apps;
+  - hardware and software facts (CPU model, PCI devices and their drivers, GPU, display identity, runtime version): they exist only as shell commands (`cpu`, `devices`, `gpu`, `display`, `net`);
+  - app metadata: there are no manifests, titles or icons (System-UI-Plan §1); the catalogue is a list of names.
+- **Settings are scattered:** the display scale is the host's (`IDisplaySettings`, D73), the keyboard layout the input service's (`IInput.SetLayout`), the theme only the desktop's, and persistence is the desktop's own file. The display mode is read-only (`IScreen.Mode`, `IScreen.Display`).
+- **The network side:** apps have TCP sockets, `HttpClient` and `System.Net.WebSockets`; Kestrel runs as a disk app. The admin service (`4-apps/web/Admin`, Kestrel on port 8081, Remote-Diagnostics-Plan) serves the machine's state as JSON, the log, a WebSocket shell, files and reloads for the development machine's tools (`osnet-remote`), and a page for people (A2), with no authentication. Remote-Diagnostics-Plan chose Kestrel as the system's HTTP stack.
+
+### 1.2 Blazor Native (pinned here as `0.1.0-dev`, before any of the below)
+
+- **Nested documents and the mirror are done** (Mirror-Plan N1–N6 and its "After N6" results):
+  - `iframe` shows a nested document with its own sheets, viewport, root scrolling and canvas, composed into the host's frame. A frame is a layout boundary, and a frame not painted (`display: none`, detached) costs nothing per frame while edits to it are still applied (ER7, ER8);
+  - input, hover, the wheel, focus, Tab order and pointer capture cross frames as in Chromium; the host's services take keys first through `Interaction.AddKeyFilter` (ER5);
+  - a guest app renders headless into a private document; the mirror streams its changes as versioned bytes (encoding version 4 since WM4); the host's applier builds the nested document and sends events back, with default actions (typing, caret, checking, focus) in the host at once;
+  - a stock Blazor app becomes a view by its startup alone. Its title comes from `PageTitle`, its icon from `link rel="icon"`, its route follows the frame's `src` both ways, and it is told whether it is shown;
+  - the theme reaches views by standard means: media features (`prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`) per nested document, and a theme sheet the host serves itself (`UiPage.Hosted`) that guests link and follow live. CSS custom properties set on a frame element do not reach its document, as in a browser.
+- **The host's side is `BlazorNativeViews`**, a service of the host app: apps are added by name (by path, by assembly or by startup), and a frame whose `src` is under `/apps/{name}/` starts that app as a guest. An app added by path loads into a collectible load context of its own with its own engine, on a thread of its own, and unloads after its view closes (Blazor's static caches cleared by `BlazorStaticCaches`). Each name holds one view; the same app added under two names runs as two guests. A host's own services read titles, icons, state and the view's end (`UiView`, `Changed`), and take shortcuts through the key filter. The sample shell (`4-apps/shell`) is a small tabbed host built this way: a stock Blazor app whose components know only its own `IAppViews` interface, implemented at its native startup over `BlazorNativeViews`.
+- **The web mirror is done** (Web-Mirror-Plan WM1–WM5): `AddWebMirror()` in a native app's startup serves its live document to browsers over a small socket server of its own, one WebSocket per viewer, with a script that applies the batches to the browser's DOM and sends events back. A host's views appear as frames in the viewer, each over its own connection. Viewers are bounded, reconnect to a fresh snapshot, and follow the app's history.
+- **Engine limits that still shape the design** (Blazor Native's Tech-Debt): no CSS grid (E1), so a grid of apps is laid out with `flex-wrap`; no inline SVG or canvas, so charts are boxes (SVG as an image and `@font-face` icon fonts do work); layout is from scratch within a document (S51), though frames bound it; `transform` is paint-only, text changes are layout.
+- **Bugs found in review** (2026-12-04; §5.1): a malformed batch from a guest, or a 13-byte message from a viewer, ends the host app; one record can make the applier allocate gigabytes; flow control reports a flood but bounds nothing; continuous input reports a working guest as hung; the web mirror's server stops accepting after a socket error; a view's icon is an absolute URL on the engine's internal origin, broken in a viewer (W51).
+
+## 2. Goal and success criteria
+
+- **The desktop starts with one blank tab showing the home screen.** There are no user accounts: "login" is the desktop's start. An image definition, `desktop`, boots into it.
+- **Tabs, as in a browser:**
+  - a new tab opens the home screen; choosing an app there opens the app's view in that tab, replacing home;
+  - tabs can be switched, closed and reordered by pointer and keys; the desktop's shortcuts (new, close, next, previous, a tab by number) work whatever has focus;
+  - a tab shows the view's title and icon, given by the app;
+  - closing the last tab leaves one blank tab.
+- **The home screen** is an N × M grid of the installed apps that have a view: icon and title, opened by click or Enter, reachable by arrow keys, and filtered by typing.
+- **The sidebar** stays on screen beside the tabs, whatever the tab shows:
+  - widgets: clock, CPU use, memory use, running apps (count and the busiest few), network, and the remote mode with its viewers; each opens the matching app when activated;
+  - it collapses to a narrow rail with vertical mini tabs, and expands again; the state is kept.
+- **Five apps, each a stock Blazor app of its own, shown as views:**
+  - **System Monitor:** CPU and memory over time, the running os.net apps with their state, start time, CPU time, threads, descriptors and allocation, Stop, an app's captured output; system information for hardware (CPU, memory, PCI devices and drivers, GPU, display, network) and software (image build, boot id, runtime, uptime); the system log, live and its history, with its errors marked (what the admin page shows people today);
+  - **UI demo:** Blazor Native's `uidemo`, unchanged;
+  - **Settings:** theme, display scale, keyboard layout, display (mode and identity; changing the mode where a driver allows it), the remote mode, persisted;
+  - **Shell:** a shell session per tab, as the desktop's terminal is now;
+  - **Calculator:** a small Razor app, the template for new apps.
+- **Three modes, chosen by configuration:**
+  - **local:** the screen only; nothing listens on the network for the desktop;
+  - **local + mirror:** a browser on another machine shows the same live desktop, tabs and views included, and its input acts on it as the local keyboard and pointer do: remote control of the one session;
+  - **local + web:** a browser runs the desktop's and the apps' WebAssembly builds, an independent session of its own, which reads and drives the machine through HTTP services; the local desktop is unaffected. The web desktop is where people act on the machine remotely; the admin service is left to tools (§3.5).
+- **No changes to Blazor:** the desktop and the apps use Blazor's API, HTML and CSS only; what the desktop needs beyond them is its own interfaces, implemented at its native startup over Blazor Native's public API (as the sample shell does) and, in its web build, over the browser. Blazor Native is changed only for its own bugs or missing features (§5.1).
+- **One document in the end:** every element on screen, the apps' included, is in the desktop's composed document of nested documents, and could be dumped as one HTML page with its frames. The mirror shows the same document.
+- **Failure is contained to a view where the engine contains it:** an app whose view ends (it closes, its startup returns or throws, it floods) loses its view and nothing else; its tab says so and can reopen it, and its load context unloads. A viewer that misbehaves loses its connection and nothing else.
+- **Costs within U5's budgets** (System-UI-Plan §2): no work when nothing changes apart from one status tick a second, widget ticks ≤ 2 ms per frame at the median, a view's layout change ≤ 8 ms, boot to the desktop's first frame stated cold and warm. Hidden tabs cost nothing per frame. With the mirror on and no viewer, nothing is added per frame; with viewers, the native frame time does not follow their pace.
+
+**Not goals:**
+- a window system: tabs show one view at a time, full size, beside the sidebar (split views are a later decision, §8);
+- web pages from the network in tabs (U6), though nothing here may rule them out;
+- isolation between apps: views are parts of the desktop's site and run in its os.net app, so an app's fault outside its own view can reach the desktop. Apps as os.net apps of their own (`IAppManager`, a scope each) and isolated apps (P9) are considered later (§8);
+- per-user accounts or app installation;
+- security of the remote modes (authentication, TLS, what is exposed to whom): out of scope for now (user, 2026-12-04). Nothing here may rule it out: it is added when the remote modes are meant for use beyond development.
+
+The old desktop's logic is dropped: its page, panels, settings file and measurement script are replaced, not kept beside the new one. Its host contracts (U5.1, U5.3) stay.
+
+## 3. Options considered
+
+### 3.1 How an app's UI reaches a tab
+
+- **A. Screen hand-off** (exists, U5.3). The app takes the whole screen and the desktop waits. Kept only for apps that present through Vulkan themselves (the GPU samples), §4.
+- **B. Apps as components inside the desktop.** The simplest, but the app's types live in the desktop's load context: it cannot unload on its own, its work runs on the desktop's UI thread, and it is not a Blazor app of its own that also runs in a browser.
+- **C. Nested documents fed by the mirror (chosen; Blazor Native as published).** The app renders headless into a private document, the mirror streams its changes as bytes, and the desktop's applier keeps an `iframe`'s nested document. Viewport units, fixed positioning, media queries and root scrolling work in a view as in a window; the frame bounds layout cost; each app has a load context of its own and unloads; and the same element serves web pages later (U6) and the browser's copy of the desktop (local + web).
+- **D. Composited surfaces.** Each app draws into an image the desktop composites. Not one document, input and focus cross by coordinates, and it costs a render target per tab. The fallback if C's costs fail, which N5's measurements make unlikely (a batch encoded and applied in 0.015 ms, a view's layout change in under 1 ms off screen).
+
+### 3.2 How the desktop runs its apps
+
+- **A. The engine's `BlazorNativeViews`, apps added by path (chosen; user, 2026-12-04).** The desktop adds each installed app that has a view by its path on `/disk/apps` under its name; a tab's `iframe` at `/apps/{name}/` starts it. The apps are parts of the desktop's site, running in the desktop's os.net app, each in a collectible load context with its own engine, on a thread of its own. Nothing new in Blazor Native or in os.net's contracts; the same code runs on the development machine.
+- **B. Apps started by `IAppManager`, each an os.net app, with a transport into the desktop.** Each app gets its own scope, Stop, descriptors and metrics, but it needs a runtime-started guest in the engine and a transport over os.net's exports. Deferred with isolation (§8).
+
+What A gives up, accepted for now: the apps are not in `IAppManager`'s list (the desktop is), the host's per-app metrics count them as the desktop, an unhandled exception on a thread of an app's outside its view's own thread is the desktop's, and Stop in System Monitor stops the desktop, not one view (a view is closed by its tab).
+
+### 3.3 Widgets: the desktop's own, or views
+
+- **The desktop's own components (recommended for now).** Widgets are few, read host contracts directly, tick together once a second, and must survive any app.
+- **Widgets as small views of apps.** The same mechanism with a smaller frame. Left open (§8); nothing in the design rules it out.
+
+### 3.4 Settings
+
+- **A host settings store (recommended).** One app-facing settings service: named values, persisted under `/disk/config`, read at boot once `/disk` is mounted, with the version-and-wait pattern of `IDisplaySettings` so that the desktop and apps follow changes without polling. Image definitions give its defaults (their `config`), so an image chooses the remote mode as it chooses the display scale. The Settings app writes it; the desktop follows the theme and the remote mode; the host applies what is the host's (scale, layout). The existing typed contracts stay.
+- **The desktop keeps settings and exports them.** Ties settings to the desktop running.
+
+**Theme by the engine's means.** The desktop serves a theme sheet through the engine's hosted resources, holding the theme's tokens as custom properties on `:root`, and sets the colour scheme and reduced motion per frame as media features, both from its native startup's services. Views that link the sheet style with `var(--…)`, and their own rules win; one theme switch restyles every view at the next frame without a message to the apps. In the web build the same sheet is a file on the site. The token set and the sheet's URL are a documented contract, kept small. A view that does not link it still follows the colour scheme.
+
+### 3.5 The remote modes
+
+**Mirror:**
+- **A. The engine's web mirror in the desktop's startup (recommended).** The desktop registers it when its mode says so. It mirrors the desktop's document, and through WM5 every open view as a frame with its own connection, on one port. Apps never enable a mirror themselves. Its server is a second HTTP stack beside Kestrel, inside the desktop's process.
+- **B. Through Kestrel** (Web-Mirror-Plan WM6's mapping into an ASP.NET pipeline). One HTTP stack, but WM6 is not built, and the mirror's fan-out lives on the desktop's UI thread, so Kestrel would have to run in the desktop's process.
+
+A now; B when WM6 exists, if one stack is wanted. The second HTTP stack is recorded in OS-Plan's decision record (DT0).
+
+**Web:** the desktop and its apps are portable .NET (D64), so they build for WebAssembly as UiDemo does. What differs is the services behind their interfaces: in the browser, `ISystemStatus`, `IAppManager`, `IShell`, `ILogHistory` and the settings store are clients of an HTTP API on the machine, and the desktop's own view interface is implemented over the browser's same-origin frames. The question is what serves the builds and the API.
+
+- **A. A web desktop service of its own (recommended):** a system app on Kestrel that serves the web builds and the API, and implements the API over the host's contracts it imports, as any app does. It depends on neither the desktop nor the admin service, and they not on it: local + web needs neither the desktop's process nor the mirror, and it can be stopped, restarted or left out of an image alone.
+- **B. Extending the admin service.** It answers part of the API already, but it would grow from a minimal service for tools into the user's remote front end. Rejected (user, 2026-12-04: the admin service stays minimal and isolated from the desktop).
+- **C. The desktop serving them** (the mirror's server with `WebAppFolder`, or Kestrel in its process). Ties web sessions to the local desktop's life. Rejected.
+- **D. Blazor Server for remote sessions.** A second render model on the machine, server state per browser. Rejected.
+
+The web desktop is the same site: each app's web build at `/apps/{name}/`, shown in an `iframe` there as natively. Apps that have no web build (the GPU samples, anything that needs a device) show in its home screen as unavailable there.
+
+**The admin service loses its page.** People act on the machine remotely through the web desktop (Shell, System Monitor with the log, Settings); the admin service keeps the routes the development machine's tools call (`osnet-remote`, the tiers) and drops its page (Remote-Diagnostics-Plan A2's `admin.html`) once the web desktop covers what the page offers (DT9).
+
+### 3.6 Developing it: on the device only, or on the development machine too
+
+The desktop and the apps are portable .NET above the platform layer (OS-Plan §3.14, D64), and §3.2 A is the same code everywhere. A **development host** runs the desktop on the development machine (Wayland or headless) over fake system services (those of `4-apps/common/tests`), with the apps by path as on the device. The mirror and the web builds run there too, so a browser on the same machine checks both remote modes in seconds. It does not replace verification in the guest (OS-Plan §7): each stage's gate runs there.
+
+## 4. Key design decisions and constraints
+
+### 4.1 Ownership
+
+- **One composed document, owned by the desktop.** The desktop owns every element shown and the frames that hold views; apps own their state and logic in their private documents. The desktop never calls app code on its UI thread: everything an app sends is bytes applied at the desktop's next frame.
+- **The desktop is a stock Blazor app.** Its components use Blazor's API, HTML and CSS, and its own interfaces for what lies beyond them (the views and their titles, icons and state; shortcuts; the theme; the remote mode). Their native implementations are in its native startup over Blazor Native's public API; their web implementations in its web build. This is the hosting model's contract (Blazor Native's Hosting-Model-Plan §2), as the sample shell shows.
+- **App, view, tab.** An app is an installed Blazor app; a view is one running guest of it, shown in one tab; a tab shows home or one view. An app that serves several tabs at once (the Shell, a session per tab) is added under a name per tab (`shell`, `shell-2`, …), each a guest of its own, as the engine holds one view per name. Each guest is its own load context and engine copy; its memory is measured (DT4).
+- **App manifests.** Each installed app gets a small manifest beside its assembly on `/disk/apps`: title, icon, whether it has a view, whether it has a web build, and whether it may run in several tabs. The build writes it from the project; the home screen shows only apps with a view (in the web mode, with a web build). Apps without a view stay reachable from the Shell; those that present through Vulkan still take the screen by U5.3's hand-off when started.
+
+### 4.2 Input and lifecycle
+
+- **Input:** the engine routes pointer, wheel, focus and keys into the shown view's nested document. The desktop's shortcuts are taken before a view sees the key, through the engine's key filter, from the desktop's native services, never its components. Tab order stays within the shown tab and the sidebar.
+- **Lifecycle by the engine's events, never polling.** A view's end (the app closed it, its startup returned or threw, it flooded) reaches the desktop through `BlazorNativeViews`' changes; the desktop replaces the view with a notice and a reopen action, and the guest's load context unloads. Closing a tab closes its view.
+- **Garbage in is a closed view, never a crash,** once Blazor Native's bugs DN1–DN3 are fixed there (§5.1).
+- **Hidden tabs** are `display: none` frames: no style, layout, paint or animation, and their app is told the view is hidden. An app that wants to stop sampling while hidden reads it through its own interface (Blazor has no visibility API; S103 (4) in Blazor Native).
+
+### 4.3 Host contracts
+
+- **Additive and data-only:** new contracts in `OsNet.Abstractions` (system information, per-app metrics, settings, display modes) give plain values, keep no per-caller state, and follow the version-and-wait pattern where they change. Each is shaped so that an HTTP client can implement it in a browser (the web mode): no callbacks that must run on the machine, waits that map to a long poll or an event stream.
+- **Apps reach them as the desktop does:** a guest runs in the desktop's os.net app, so its imports are the desktop's. Whether a guest's load context resolves `OsNet.Abstractions` to the shared copy, as an app's does, is verified on target in DT3.
+- **Ticks are merged.** The clock and every widget sample on one shared one-second tick, so the desktop draws at most one status frame a second. Live bars move by `transform` (paint-only) where possible.
+
+### 4.4 Mirror mode
+
+- **The mirror is the desktop's.** It is registered by the desktop's startup when its mode says so, never by an app and never by a variable alone (so the desktop can show its state, Blazor Native W52). One port serves the desktop and every open view.
+- **Remote control of one session.** A viewer's tab switch, click or typing acts on the one desktop and every side follows. Viewer-only state is what a browser keeps: hover, scroll, its viewport and layout.
+- **Shortcuts reach no viewer:** the key filter is native, and browsers keep Ctrl+W and Ctrl+Tab for themselves. Every shortcut's action therefore also has a control in the page (tab close buttons, a new-tab button, the strip itself).
+- **What a viewer cannot see:** an app that took the screen by U5.3's hand-off. The desktop's page says which app has the screen while it does.
+- **Costs with viewers:** each open view is taken and encoded once more per flush while a frame of a viewer shows it (WM5), hidden tabs included; measured with several tabs (DT8).
+
+### 4.5 Web mode
+
+- **The browser's session is its own.** It shares the machine, not the screen: its tabs, home screen and views are independent of the local desktop's.
+- **Services over HTTP:** the web builds implement the system contracts as HTTP clients of the web desktop service's API (§3.5 A). The service is a system app with its own port, started by the images that turn web mode on; it imports the host's contracts as an app and shares nothing with the desktop or the admin service.
+- **Apps decide whether they have a web build.** One that needs the machine (Shell, System Monitor, Settings) has one only through the HTTP contracts; UI demo and Calculator need none.
+
+### 4.6 Configuration
+
+- **One setting chooses the mode** (local, mirror, web; both remote ones together is allowed), with the address and port for each. Mirror mode is the desktop's to apply; web mode is whether the web desktop service runs. Image definitions give the default, as they give the display scale ("images are definitions"); the Settings app changes it. Whether a change applies live or at the desktop's next start is decided in DT7.
+- **The mode is visible:** the desktop's sidebar shows it and the number of viewers whenever a remote mode is on.
+
+### 4.7 Where code goes
+
+- **Blazor Native is used as published;** os.net pins a new package version when a stage needs a fix, and the desktop and its apps take the same version together (the encoding's version range). Engine changes happen only for Blazor Native's own bugs or missing features, in its repository under its instructions.
+- **os.net keeps:** the desktop and its apps, the host contracts, the web desktop service with its API and the clients, and the manifests.
+- **The admin service stays minimal and isolated:** nothing here adds to it or depends on it, and it depends on nothing here. Its only change is losing its page (DT9).
+- **Isolation untouched.** P9's paths are not changed or used. Views carry only bytes, which is what would let apps move out of the desktop's os.net app later.
+
+## 5. Stages
+
+Stage IDs are new here (DT, the desktop). Blazor Native's bugs found for the desktop are DN, §5.1.
+
+### 5.1 Blazor Native bugs the desktop depends on
+
+Found in the review of 2026-12-04, raised in Blazor Native's Tech-Debt in DT0, fixed there; the files named are Blazor Native's.
+
+| ID | Bug | Effect | Before |
+|---|---|---|---|
+| DN1 | The mirror's decoders let malformed messages through as other exceptions: a length check overflows (`MirrorEncoding`'s readers), unknown and negative ids index arrays, a reference node that is not a child throws `ArgumentException` | A 13-byte viewer message, or a bad guest batch, ends the host app | DT3 (views), DT7 (mirror) |
+| DN2 | `MirrorApplier.Apply` closes the view and rethrows; a view closed that way is never forgotten by `BlazorNativeViews` | The host app ends; the view cannot be opened again | DT3 |
+| DN3 | Ids and messages are not capped; queued bytes are unbounded while the host does not render, for views and for viewers' events; an ended view is restarted by a frame still painted | One record can make the applier allocate gigabytes; a minimised host queues without bound; an ended guest restarts at frame rate under a plain `iframe` | DT3 |
+| DN4 | The web mirror's accept loop ends on any socket error, and responses have no timeout | The mirror stops serving for good; clients that never read hold every request slot | DT7 |
+| DN5 | "Hung" is reported while events keep coming, whatever the guest answers | Continuous pointer input reports a working app as hung | DT8 |
+| DN6 | A view's icon is an absolute URL on the engine's internal origin (W51) | The desktop's tab icons are broken in a viewer | DT7 |
+| DN7 | The mirror's start catches only two exception types from listing network interfaces | On a runtime whose listing throws otherwise (os.net's is unverified), the desktop fails to start | DT7 |
+
+### 5.2 os.net stages
+
+| Stage | Content | Proof |
+|---|---|---|
+| DT0 | Docs: this plan adopted; Panels-Plan's U5.10–U5.12 marked superseded by it; System-UI-Plan and the README point here; OS-Plan's decision record gets the tabbed desktop of views on one site with Blazor Native as published (§3.2), the three modes, the mirror's own HTTP server, and the web desktop as people's remote front end with the admin service left to tools (§3.5); Remote-Diagnostics-Plan notes that its page goes at DT9; DN1–DN7 raised in Blazor Native's Tech-Debt | `dotnet build -t:TreeCheck` |
+| DT1 | The new desktop, its own content only: tab strip, home screen grid from the catalogue and manifests, sidebar with clock, CPU, memory, running apps and network widgets, collapse to the rail with vertical mini tabs, the theme sheet and media features; the old page, terminal, inline settings and measurement script removed; manifests written by the build; the `desktop` image definition. Choosing an app with no view yet starts it as today (screen hand-off or captured output) | DesktopTests rewritten over fakes; Venus step rewritten: boot into the desktop (VNC), a tab opened, switched and closed by keys, the sidebar collapsed and expanded, widgets ticking |
+| DT2 | The development host: the desktop on the development machine over fakes, the apps by path, the mirror available | It runs the desktop with UI demo and Calculator as views on the development machine, and a local browser shows it through the mirror; not a gate for the guest |
+| DT3 | Views on os.net (after DN1–DN3): the desktop adds the installed apps with a view to `BlazorNativeViews` and shows them in tabs; guests' load contexts made and unloaded inside the desktop's os.net app, and their imports of the host's contracts, verified on target; Calculator, the first app | Venus step: Calculator opened from home, used by keys and clicks, result read through VNC, tab closed, its load context unloaded; a view that throws in its startup replaced by its notice, the desktop untouched |
+| DT4 | Shell (the former terminal logic, a guest per tab) and UI demo (`uidemo` unchanged) as views; several tabs measured, a guest's memory included | Venus step: two Shell tabs with separate sessions, `run hello` read back; uidemo's tabs switched; frame times with hidden tabs as with none |
+| DT5 | Host contracts for monitoring: system information (hardware and software), per-app metrics (CPU time, threads, allocation, descriptors) and what the scheduler and GC can attribute; System Monitor, with the log (`ILogHistory`: history and live, errors marked); the sidebar's apps widget uses the metrics | Host self-tests in `dotnet build -t:Kernel`; Venus step: System Monitor lists the os.net apps with metrics, stops one, shows system information and a fresh log line read through VNC |
+| DT6 | The settings store, persisted, with defaults from the image's `config`; Settings app (theme, scale, layout, display identity and mode, the remote mode); the desktop and views follow the theme; display mode change where the driver supports it (§8) | Host self-test of the store; Venus step: theme and scale changed in Settings, the desktop and an open view follow, the values survive a reboot |
+| DT7 | Mirror mode (after DN4, DN6, DN7): the desktop registers the mirror by its mode; the sidebar's remote widget; in-page controls for every shortcut; the mode in a development image's definition | A tier on the device-like machine: a viewer in headless Chromium on the development machine through the port forward opens the desktop, switches tabs, opens Calculator and computes, and the guest's VNC frame and the viewer's DOM agree after each step; a malformed message closes that viewer alone; the remote widget counts the viewer; with the mirror on and no viewer, the desktop's frame counts unchanged |
+| DT8 | Failure and load (after DN5): an app throwing, sending garbage, hanging, flooding; many tabs; viewers flooding, stalled and reconnecting; measurements (boot to first frame, open-to-first-view latency, widget ticks, view changes, idle CPU, memory after opening and closing views many times, frame times with 0, 1 and 4 viewers) | Venus steps for each failure; budgets met or revised with the user; results here and System-UI-Plan's closing note |
+| DT9 | Web mode: the web desktop service (a system app on Kestrel, its own port) with the HTTP API for the system contracts and the web builds; the contracts' HTTP clients; the desktop's view interface over the browser's frames; web builds of the desktop and the apps that have one; the mode in the settings and an image. Then the admin service's page removed, its routes for tools kept, and Remote-Diagnostics-Plan and Tech-Debt S93 updated | Tier: headless Chromium on the development machine opens the web desktop, sees the machine's apps and status, opens Calculator (web build), a Shell session that runs `run hello` on the machine and System Monitor's live log; the local desktop's VNC frame unchanged meanwhile, and the same with the desktop stopped; `osnet-remote` and the tiers that call the admin service pass unchanged after its page goes; unit tests of the clients against the API on stock .NET. U5 closes |
+
+**Order.** DT1, DT2 and DT5's and DT6's host contracts need no engine fix and start at once. DT3 waits for DN1–DN3, DT7 for DN4, DN6 and DN7, DT8 for DN5. DT9 depends on DT5's and DT6's contracts and may split (the API and clients, then the web desktop and builds) when it starts.
+
+## 6. Risks and failure modes
+
+- **The engine's bugs are the critical path, not its features.** Until DN1–DN3 are fixed, one bad app or one bad viewer ends the desktop. Mitigation: DT3 and DT7 wait for them; DT8 proves them on the guest.
+- **Apps share the desktop's os.net app** (§3.2 A). A fault outside a view's own thread (an unhandled exception on a timer or pool thread of an app's), a leak or a busy loop in one app is the desktop's. Mitigation: accepted until isolation is taken up; DT8 shows what each failure does, and the results say which ones reach the desktop.
+- **Nested load contexts inside an os.net app are unverified** ("never run" until DT3): the engine makes a collectible context per guest inside the desktop's own, and unloads it. Mitigation: DT3 proves it on target first, with Calculator.
+- **Memory per guest:** each guest loads its own engine, and a Shell per tab multiplies it. Mitigation: measured in DT4 and DT8; one Shell guest serving several tabs needs several views of one app in the engine, a missing feature to raise there if the cost calls for it.
+- **Layout from scratch (S51)** inside the desktop's own document: each widget tick lays out the sidebar and strip, not the views (frames bound it). Mitigation: ticks merged, paint-only bars; DT8's numbers decide.
+- **Shortcut conflicts:** keys the desktop takes (Ctrl+Tab, Ctrl+W) that an app wants. Mitigation: a short, documented set; everything else reaches the view.
+- **Two writers in one field** in mirror mode (a viewer and the local keyboard): the last wins, consistent but unmerged (Blazor Native W43).
+- **Web mode is the largest stage** and doubles the platform services' surface (machine and HTTP). Mitigation: contracts shaped for HTTP from DT5 on (§4.3); it comes last and can wait without blocking the rest.
+- **People lose the admin page before the web desktop replaces it** if the order slips. Mitigation: the page goes in DT9 only after the web desktop's tier shows the Shell, the state and the log.
+- **Per-app metrics are hard to attribute:** apps share one GC heap and threads may be borrowed, and views count as the desktop. Report what is attributable honestly; live heap per app is not promised.
+- **Wall-clock time and time zone** for the clock: verify what the host gives before DT1, and add the time zone to the settings store if missing.
+- **Reopening memory:** views open and close often, each loading and unloading a guest's context. U5.6's flat-memory check is repeated in DT8 with views.
+- **The Venus suite's desktop steps** are rewritten in DT1, in the same commit as the old page's removal.
+
+## 7. Test intentions
+
+- **On stock .NET** (DesktopTests and the apps' unit tests, over fakes, the apps as views in process):
+  - tabs: open, close, switch, reorder, the last tab replaced by a blank one, shortcuts taken before the view, the same actions by in-page controls;
+  - home: the grid from manifests, arrow keys, filtering, opening into the current tab;
+  - sidebar: widgets from a fake status, collapse and expand kept, the remote widget;
+  - a view: opened, its title and icon shown, events round-tripped, closed and its context unloaded; a view that ends or throws replaced by its notice, and the desktop's other elements, focus and Tab order untouched;
+  - two Shell tabs as two guests, independent;
+  - the theme sheet reaching a view's computed styles, and the colour scheme a view that does not link it;
+  - the desktop's components naming nothing of Blazor Native (the tree check's rule on 4-apps components, as Blazor Native's own);
+  - the HTTP clients against the API.
+- **In the guest (Venus suite and tiers):** booting into the desktop with one blank tab; each app opened from home and used; tabs and sidebar by keys and pointer; an os.net app stopped from System Monitor; settings applied and kept over a reboot; each failure of DT8; the mirror driven from a browser on the development machine; the web desktop driven from one; the text console's steps unchanged; the return-to-console chord still working.
+- **Measured:** boot to first frame (cold and warm), open to the view's first frame, widget tick frames, view change frames, frames with many hidden tabs, frames with viewers, memory per guest, idle CPU and allocation, memory after opening and closing each app's view many times.
+
+## 8. Open decisions
+
+- ~~"Vertical mini tabs"~~ Decided (user, 2026-12-04): the collapsed sidebar is a narrow rail listing the open tabs vertically as icons, with compact widget readouts (clock, CPU, memory) under them; the horizontal tab strip stays.
+- ~~The sidebar's side~~ Decided (user, 2026-12-04): left. Its width, and whether widgets can be reordered or hidden: DT1, shown to the user.
+- **Isolation, later:** apps as os.net apps of their own (`IAppManager`, scope, Stop, metrics), with a runtime-started guest in the engine and a transport over os.net's exports; then P9 for untrusted apps. Taken up when an app's faults or metrics need it.
+- **Tab session restore:** whether open tabs come back after the desktop restarts or the system reboots.
+- **Manifest format and icons:** where the build takes the title and icon from, the icon's format (SVG works as an image) and sizes.
+- **Widgets as views of apps** (§3.3), and split views: later, if wanted.
+- **Changing the display mode:** no host contract lists and chooses modes yet. DT6 shows the mode and identity; choosing one is added when a driver supports it, recorded there.
+- **System Monitor's history:** sampled by the app while visible, or a short system-wide history kept by the host so that graphs start filled. Decided in DT5.
+- **Links inside a view** stay in the tab (the guest navigates; N6); links to other apps or the web are U6's concern.
+- **The remote mode changed live or at the desktop's start** (DT7), and the port numbers of the mirror and the web desktop service beside the admin service's 8081.
+- **One HTTP stack again:** move the mirror under Kestrel when WM6 offers it, or keep its own server; and whether the web desktop service also fronts the mirror on its port.
+- **Boot default:** whether the `desktop` image becomes the default boot, after DT8's boot-to-first-frame numbers (System-UI-Plan §8's question, again).
+
+## 9. Results
+
+Each stage's result is added here when it is done. None yet.
