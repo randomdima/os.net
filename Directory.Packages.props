@@ -10,6 +10,7 @@
     <PackageVersion Include="BlazorNative.Components" Version="$(BlazorNativeVersion)" />
     <PackageVersion Include="BlazorNative.Platform" Version="$(BlazorNativeVersion)" />
     <PackageVersion Include="BlazorNative.Samples" Version="$(BlazorNativeVersion)" />
+    <PackageVersion Include="BlazorNative.WebMirror" Version="$(BlazorNativeVersion)" />
     <PackageVersion Include="Vortice.Vulkan" Version="3.4.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />

@@ -14,11 +14,19 @@ public sealed class DesktopTab(int id)
     /// <summary>The app's run when it has no view (DT1): started by the app manager, its output captured.</summary>
     public IRunningApp Running { get; set; }
 
+    /// <summary>The name of the app's view the tab shows (<see cref="IDesktopViews.Open"/>); null for an app without one.</summary>
+    public string View { get; set; }
+
+    /// <summary>What the view last said of itself, or how it ended (<see cref="IDesktopViews.Find"/>).</summary>
+    public DesktopView ViewState { get; set; }
+
     public bool IsHome => App == null;
 
-    public string Title => App?.Title ?? "New tab";
+    /// <summary>The view's own title, else the app's.</summary>
+    public string Title => ViewState?.Title ?? App?.Title ?? "New tab";
 
-    public string Icon => App?.Icon;
+    /// <summary>The view's own icon, else the manifest's (Desktop-Plan §8).</summary>
+    public string Icon => ViewState?.Icon ?? App?.Icon;
 }
 
 /// <summary>

@@ -1,0 +1,23 @@
+@* A tab's app view (Desktop-Plan.md §4.2): its frame at /apps/{view}/, or, once the view ended, a notice with Reopen. *@
+
+@if (Tab.ViewState is { Ended: true } ended)
+{
+    <div class="ended">
+        <div class="app-head">
+            <TabIcon Tab="Tab" />
+            <span class="app-title">@Tab.App.Title</span>
+        </div>
+        <p class="notice">@ended.EndReason</p>
+        <button class="reopen" @onclick="OnReopen">Reopen</button>
+    </div>
+}
+else
+{
+    <iframe class="view" src="@($"/apps/{Uri.EscapeDataString(Tab.View)}/")"></iframe>
+}
+
+@code {
+    [Parameter, EditorRequired] public DesktopTab Tab { get; set; }
+
+    [Parameter] public EventCallback OnReopen { get; set; }
+}

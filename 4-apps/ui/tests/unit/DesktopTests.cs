@@ -4,9 +4,10 @@ using BlazorNative.App;
 using BlazorNative.Components;
 using BlazorNative.Dom;
 using BlazorNative.Text;
+using BlazorNative.Mirror;
 using Desktop;
+using Desktop.Development;
 using OsNet.Apps;
-using OsNet.Devices;
 
 namespace OsNet.Apps.Tests;
 
@@ -23,74 +24,6 @@ public class DesktopTests
     private static readonly TextPort Fonts = TextPort.Load(Path.Combine(AppContext.BaseDirectory, "fonts"));
 
     private const string SquareIcon = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxIDEiPjxyZWN0IHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48L3N2Zz4=";
-
-    private sealed class FakeApp(int id, string commandLine, FakeApps manager) : IRunningApp
-    {
-        public readonly TaskCompletionSource<int> Ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public AppStartOptions Options;
-        public int Id => id;
-        public string Name => commandLine.Split(' ')[0];
-        public string CommandLine => commandLine;
-        public bool Isolated => false;
-        public AppState State { get; set; } = AppState.Running;
-        public long StartedAt { get; init; } = Environment.TickCount64;
-        public int OpenDescriptors => 0;
-        public IAppOutput Output => null;
-        public Task<int> Completion => Ended.Task;
-
-        public Task<int> StopAsync()
-        {
-            State = AppState.Unloaded;
-            Ended.TrySetResult(IAppManager.StoppedExitCode);
-            manager.Changed();
-            return Ended.Task;
-        }
-    }
-
-    private sealed class FakeApps : IAppManager
-    {
-        private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public readonly List<FakeApp> Apps = new();
-        public long Version { get; private set; }
-        public IReadOnlyList<string> List() => ["broken", "diskhello", "greetserver", "hello", "triangle"];
-        public IReadOnlyList<IRunningApp> Running => Apps.Where(app => app.State != AppState.Unloaded).ToList();
-
-        public Task WaitForChangeAsync(long version, CancellationToken cancellationToken = default)
-            => Version != version ? Task.CompletedTask : _changed.Task.WaitAsync(cancellationToken);
-
-        public void Changed()
-        {
-            Version++;
-            TaskCompletionSource previous = _changed;
-            _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            previous.TrySetResult();
-        }
-
-        public IRunningApp Start(string commandLine) => Start(commandLine, null);
-
-        public IRunningApp Start(string commandLine, AppStartOptions options)
-        {
-            var app = new FakeApp(Apps.Count + 10, commandLine, this) { Options = options };
-            Apps.Add(app);
-            Changed();
-            return app;
-        }
-
-        public int Run(string commandLine) => throw new NotSupportedException();
-        public int RunImage(ReadOnlySpan<byte> image, string arguments = "") => throw new NotSupportedException();
-        public IRunningApp Find(string id) => Apps.FirstOrDefault(app => app.Name == id);
-    }
-
-    private sealed class FakeStatus : ISystemStatus
-    {
-        public long Uptime = 3_723_000_000_000, Busy;
-
-        public SystemStatus Sample() => new SystemStatus
-        {
-            UptimeNanoseconds = Uptime, Processors = 4, BusyNanoseconds = Busy, MemoryBytes = 512L << 20, MemoryFreeBytes = 128L << 20,
-            HeapBytes = 20L << 20, NetworkUp = true, NetworkAddress = "10.0.2.15",
-        };
-    }
 
     /// <summary>A clock that moves only when told, in UTC, whose timers never fire: the tests tick by hand.</summary>
     private sealed class ManualTime : TimeProvider
@@ -111,20 +44,50 @@ public class DesktopTests
         }
     }
 
-    /// <summary>The desktop started off screen as its startup configures it, over the fakes and a folder of manifests.</summary>
+    /// <summary>Calculator's build beside the tests' (build/bin/Calculator/{Configuration}/{TargetFramework}), built with the development host.</summary>
+    private static string Calculator()
+    {
+        string here = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+        string framework = Path.GetFileName(here), configuration = Path.GetFileName(Path.GetDirectoryName(here));
+        string path = Path.GetFullPath(Path.Combine(here, "..", "..", "..", "..", "bin", "Calculator", configuration, framework, "calculator.dll"));
+        Assert.True(File.Exists(path), $"{path} is not built");
+        return path;
+    }
+
+    /// <summary>
+    /// The desktop started off screen as its startup configures it, over the development host's fakes and a folder of
+    /// manifests. With <paramref name="views"/>, apps with a view too: Calculator (<c>calculator</c>), Calculator again as
+    /// an app that may run in several tabs (<c>calc</c>), and a view whose assembly is missing, so that it ends as it
+    /// starts (<c>crash</c>).
+    /// </summary>
     private sealed class Desk : IDisposable
     {
-        public readonly FakeApps Apps = new();
+        public readonly FakeApps Apps;
         public readonly FakeStatus Status = new();
         public readonly ManualTime Time = new();
         public readonly BlazorNativeHost Host;
         private readonly string _manifests = Directory.CreateTempSubdirectory("desktop-tests-").FullName;
 
-        public Desk(params string[] configuration)
+        public Desk(params string[] configuration) : this(false, configuration)
+        {
+        }
+
+        public Desk(bool views, params string[] configuration)
         {
             File.WriteAllText(Path.Combine(_manifests, "hello.app.json"), "{ \"title\": \"Hello\" }");
             File.WriteAllText(Path.Combine(_manifests, "triangle.app.json"), $"{{ \"title\": \"Triangle\", \"icon\": \"{SquareIcon}\", \"view\": false }}");
             File.WriteAllText(Path.Combine(_manifests, "broken.app.json"), "{ \"name\": ");
+            string[] installed = ["broken", "diskhello", "greetserver", "hello", "triangle"];
+            if (views)
+            {
+                File.WriteAllText(Path.Combine(_manifests, "calculator.app.json"), $"{{ \"title\": \"Calculator\", \"icon\": \"{SquareIcon}\", \"view\": true }}");
+                File.WriteAllText(Path.Combine(_manifests, "calc.app.json"), "{ \"title\": \"Calc\", \"view\": true, \"multiple\": true }");
+                File.WriteAllText(Path.Combine(_manifests, "crash.app.json"), "{ \"title\": \"Crash\", \"view\": true }");
+                string calculator = Calculator();
+                installed = [.. installed, "calc", "calculator", "crash"];
+                configuration = ["--Apps:calculator=" + calculator, "--Apps:calc=" + calculator, .. configuration];
+            }
+            Apps = new FakeApps(installed);
             Apps.Apps.Add(new FakeApp(2, "admin", Apps) { StartedAt = 1 });
             BlazorNativeHostBuilder builder = BlazorNativeHostBuilder.CreateDefault(["--Manifests=" + _manifests, .. configuration]);
             DesktopStartup.Configure(builder, Apps, Status, time: Time);
@@ -141,15 +104,44 @@ public class DesktopTests
 
         public DesktopStatus Widgets => (DesktopStatus)Host.Services.GetService(typeof(DesktopStatus));
 
-        /// <summary>Frames of the host's loop off screen: its pump, then the page brought up to date.</summary>
+        public BlazorNativeViews Views => (BlazorNativeViews)Host.Services.GetService(typeof(BlazorNativeViews));
+
+        /// <summary>Frames of the host's loop off screen: its pump, the views applied, the page brought up to date, the views told.</summary>
         public void Frames(int count = 1)
         {
             for (int i = 0; i < count; i++)
             {
                 Host.Pump();
+                Page.BeforeUpdate?.Invoke();
                 Page.Refresh();
                 Page.View.Update(Width, Height);
+                Page.AfterUpdate?.Invoke();
             }
+        }
+
+        /// <summary>Frames until <paramref name="done"/>, the views' guests running on their threads meanwhile.</summary>
+        public void Until(Func<bool> done, string what)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                Frames();
+                if (done())
+                    return;
+                Assert.True(clock.ElapsedMilliseconds < 30_000, $"timed out waiting for {what}");
+                Thread.Sleep(5);
+            }
+        }
+
+        /// <summary>A click on an element of a view's document, through the desktop's interaction at the point its frame shows it.</summary>
+        public void Click(UiView view, Element element)
+        {
+            var frame = Page.View.Layout.BoxOf(view.Applier.Frame);
+            var box = view.Applier.View.Layout.BoxOf(element);
+            int x = (frame.X + box.X + box.Width / 2) / 64, y = (frame.Y + box.Y + box.Height / 2) / 64;
+            Interaction.PointerMove(x, y);
+            Interaction.PointerDown(Interaction.PrimaryButton, x, y);
+            Interaction.PointerUp(Interaction.PrimaryButton, x, y);
         }
 
         public void Key(UiKey key, UiModifiers modifiers = UiModifiers.None, int text = 0)
@@ -179,9 +171,11 @@ public class DesktopTests
             Frames();
         }
 
-        public IEnumerable<Element> Elements()
+        public IEnumerable<Element> Elements() => Tree(Document);
+
+        public static IEnumerable<Element> Tree(Document document)
         {
-            var pending = new Stack<Element>([Document.DocumentElement]);
+            var pending = new Stack<Element>([document.DocumentElement]);
             while (pending.TryPop(out Element element))
             {
                 yield return element;
@@ -430,6 +424,113 @@ public class DesktopTests
             Assert.False(text.Contains("BlazorNative", StringComparison.Ordinal) || text.Contains("OsNet.Runtime", StringComparison.Ordinal),
                 $"{Path.GetFileName(source)} names Blazor Native's or os.net's runtime API: that belongs in Native/");
         }
+    }
+
+    private static Element Key(UiView view, string key) => Desk.Tree(view.Applier.Document).Single(e => Attribute(e, "data-key") == key);
+
+    private static string Display(UiView view) => Desk.Tree(view.Applier.Document).Single(e => e.HasClass("display")).TextContent;
+
+    /// <summary>Whether <paramref name="task"/> ends within 20 s: a guest's thread, its context's unloading.</summary>
+    private static bool Ended(Task task) => ((IAsyncResult)task).AsyncWaitHandle.WaitOne(20_000);
+
+    /// <summary>
+    /// Desktop-Plan DT2: an app with a view opens in its tab as a guest (Calculator, by path, in a load context of its own);
+    /// the tab shows the view's title and icon; clicks and keys reach it and its answers come back; closing the tab closes
+    /// the view and unloads its context.
+    /// </summary>
+    [Fact]
+    public void AnAppWithAViewOpensInItsTabTitledByItAndClosingTheTabUnloadsIt()
+    {
+        using var desk = new Desk(views: true);
+        Assert.Equal(["Calc", "Calculator", "Crash", "Hello", "Triangle"], desk.Tiles);
+        desk.Click(desk.Within(desk.ShownPage, "tile").Single(t => Attribute(t, "data-app") == "calculator"));
+        Element frame = desk.Within(desk.ShownPage, "view").Single();
+        Assert.Equal(KnownAtoms.Iframe, frame.Tag);
+        Assert.Equal("/apps/calculator/", Attribute(frame, "src"));
+        Assert.Empty(desk.Apps.Apps.Skip(1));                                     // a view, not an os.net app
+
+        desk.Until(() => desk.Views["calculator"]?.Title == "Calculator", "the view's title");
+        UiView calculator = desk.Views["calculator"];
+        Assert.Equal(desk.Views["calculator"].Applier.Frame, frame);
+        // The view's own icon (its link rel="icon", through its static web assets) wins over the manifest's.
+        desk.Until(() => desk.Class("tab").Single().FirstElementChild is { } icon && Attribute(icon, "src") == "/apps/calculator/calculator.svg", "the view's icon in its tab");
+        Assert.Equal(["Calculator"], desk.TabTitles);
+        Assert.True(calculator.Visible);
+
+        // 7 × 6 = by clicks in the view, then + 3 = by keys: each event crosses to the guest and its display comes back.
+        desk.Until(() => calculator.Applier.View?.Layout != null && Desk.Tree(calculator.Applier.Document).Any(e => e.HasClass("display")), "the calculator's keys laid out");
+        foreach (string key in new[] { "7", "*", "6", "=" })
+        {
+            desk.Click(calculator, Key(calculator, key));
+            desk.Frames();
+        }
+        desk.Until(() => Display(calculator) == "42", "7 × 6 computed in the view");
+        foreach (char key in "+3=")
+            desk.Interaction.KeyDown(UiKey.Other, UiModifiers.None, key);
+        desk.Until(() => Display(calculator) == "45", "+ 3 = typed into the view");
+
+        // A second tab: the view's frame is hidden (display: none) and its guest told so; Ctrl+Tab shows it again.
+        desk.Ctrl('t');
+        desk.Until(() => !calculator.Visible, "the view hidden behind the new tab");
+        desk.Key(UiKey.Tab, UiModifiers.Control);
+        desk.Until(() => calculator.Visible, "the view shown again");
+
+        // Ctrl+W: the view closes from the desktop's side, its guest ends and its load context unloads.
+        desk.Ctrl('w');
+        Assert.Null(desk.Views["calculator"]);
+        Assert.Equal(MirrorState.Closed, calculator.State);
+        Assert.True(Ended(calculator.Unloaded), "the guest's thread did not end, or its context did not unload");
+        Assert.Equal(["New tab"], desk.TabTitles);
+    }
+
+    /// <summary>
+    /// Desktop-Plan §4.2: a view whose app ends (here its startup throws, its assembly missing) is replaced in its tab by a
+    /// notice with Reopen, and nothing else on the desktop changes; a one-tab app chosen again shows its tab; an app that
+    /// may run in several tabs runs as a guest per tab, each under a name of its own.
+    /// </summary>
+    [Fact]
+    public void AViewThatEndsBecomesItsNoticeAndAnAppInSeveralTabsRunsAGuestPerTab()
+    {
+        using var desk = new Desk(views: true);
+        desk.Type("crash");
+        desk.Key(UiKey.Enter);
+        desk.Until(() => desk.Within(desk.ShownPage, "notice").Any(), "the ended view's notice");
+        Assert.Empty(desk.Within(desk.ShownPage, "view"));
+        Assert.NotEmpty(desk.Within(desk.ShownPage, "notice").Single().TextContent);
+        Assert.Equal("Crash", desk.Within(desk.ShownPage, "app-title").Single().TextContent);
+        Assert.Equal(["Crash"], desk.TabTitles);
+        Assert.Null(desk.Views["crash"]);
+        desk.Click(desk.Within(desk.ShownPage, "reopen").Single());
+        desk.Until(() => desk.Within(desk.ShownPage, "notice").Any(), "the notice again after Reopen");
+        Assert.Single(desk.Class("sidebar"));
+
+        // Calc may run in several tabs: two tabs, two guests, calc and calc-2, independent.
+        desk.Ctrl('t');
+        desk.Type("calc");
+        desk.Key(UiKey.Enter);
+        desk.Ctrl('t');
+        desk.Type("calc");
+        desk.Key(UiKey.Enter);
+        Assert.Equal(["/apps/calc/", "/apps/calc-2/"], desk.Class("view").Select(f => Attribute(f, "src")));
+        desk.Until(() => desk.Views["calc"]?.Applier.View?.Layout != null && desk.Views["calc-2"]?.Applier.View?.Layout != null
+            && Desk.Tree(desk.Views["calc-2"].Applier.Document).Any(e => e.HasClass("display")), "both guests laid out");
+        UiView first = desk.Views["calc"], second = desk.Views["calc-2"];
+        Assert.False(first.Visible);
+        desk.Click(second, Key(second, "9"));
+        desk.Until(() => Display(second) == "9", "the shown guest's display");
+        Assert.Equal("0", Display(first));
+
+        // Calculator has one tab: chosen again from a new tab, its tab is shown and the new one stays home.
+        desk.Ctrl('t');
+        desk.Type("calculator");
+        desk.Key(UiKey.Enter);
+        desk.Ctrl('t');
+        desk.Type("calculator");
+        desk.Key(UiKey.Enter);
+        Assert.Equal(5, desk.TabTitles.Length);
+        Assert.Equal("/apps/calculator/", Attribute(desk.Within(desk.ShownPage, "view").Single(), "src"));
+        Assert.Single(desk.Class("view"), f => Attribute(f, "src") == "/apps/calculator/");
+        Assert.Equal("New tab", desk.TabTitles[^1]);
     }
 
     [Fact]

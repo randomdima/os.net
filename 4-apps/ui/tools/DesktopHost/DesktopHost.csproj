@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The desktop's development host (Desktop-Plan.md §3.6): os.net's desktop on the development machine, through its own
+       native startup over fake system services, with the apps that have a view loaded by path from this build. Its fakes
+       are also the desktop's unit tests' (4-apps/ui/tests/unit). -->
+  <PropertyGroup>
+    <AssemblyName>desktop-host</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Desktop.Development</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../apps/Desktop/Desktop.csproj" />
+    <ProjectReference Include="../../../../3-system/common/OsNet.Abstractions/OsNet.Abstractions.csproj" />
+    <!-- Built first, then loaded by path as views; not referenced. -->
+    <ProjectReference Include="../../apps/Calculator/Calculator.csproj;../../samples/Samples.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!-- The apps' manifests, as the image build writes them for /disk/apps (common/build/image.targets, AppManifests), into
+       manifests/ beside the host: the desktop's catalogue reads them there. -->
+  <Import Project="../../../../common/build/tasks.targets" />
+  <Target Name="DevelopmentManifests" AfterTargets="Build">
+    <MSBuild Projects="../../apps/Calculator/Calculator.csproj;../../samples/Samples.csproj" Targets="OsNetImageItems">
+      <Output TaskParameter="TargetOutputs" ItemName="_DevelopmentImageItem" />
+    </MSBuild>
+    <OsNetAppManifest Apps="@(_DevelopmentImageItem->WithMetadataValue('Kind', 'AppManifest'))" Directory="$(OutDir)manifests" />
+  </Target>
+</Project>

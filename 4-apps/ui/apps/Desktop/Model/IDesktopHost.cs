@@ -20,13 +20,6 @@ public interface IDesktopHost
 
     /// <summary>The element's border-box width in CSS px, as the DOM's <c>getBoundingClientRect().width</c>; 0 before its first layout.</summary>
     double WidthOf(ElementReference element);
-
-    /// <summary>Completes once the page has been laid out: in a browser at once, natively after the page's first frame.</summary>
-    /// <remarks>
-    /// Blazor Native drops <c>ElementReference.FocusAsync</c> asked for before a whole-document page's first layout (the
-    /// first render's <c>OnAfterRenderAsync</c>), where a browser focuses: a first focus awaits this (Desktop-Plan §9, DT1).
-    /// </remarks>
-    Task LaidOut();
 }
 
 public enum DesktopAction

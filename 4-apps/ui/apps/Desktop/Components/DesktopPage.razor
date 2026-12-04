@@ -1,6 +1,7 @@
-@* The desktop (Desktop-Plan.md DT1): a strip of tabs, each the home screen or an app chosen there, beside a sidebar of widgets. *@
+@* The desktop (Desktop-Plan.md DT1, DT2): a strip of tabs, each the home screen or an app chosen there, beside a sidebar of widgets. *@
 @implements IDisposable
 @inject IDesktopHost Host
+@inject IDesktopViews Views
 @inject IAppManager Apps
 @inject DesktopOptions Options
 @inject DesktopStatus Status
@@ -22,6 +23,10 @@
                     @if (tab.IsHome)
                     {
                         <HomeScreen Shown="tab == tabs.Active" OnChoose="choice => Choose(tab, choice.App, choice.CommandLine)" />
+                    }
+                    else if (tab.View != null)
+                    {
+                        <ViewPage Tab="tab" OnReopen="() => Reopen(tab)" />
                     }
                     else
                     {
@@ -45,6 +50,7 @@
         collapsed = Options.SidebarCollapsed;
         Host.SetTheme(theme);
         Host.Shortcut += OnShortcut;
+        Views.Changed += OnViewChanged;
         Status.Start();
         Console.WriteLine($"desktop: tab {tabs.Active.Id} opened (home), theme {theme.ToString().ToLowerInvariant()}");
     }
@@ -65,9 +71,11 @@
         Console.WriteLine($"desktop: tab {tab.Id} opened (home), {tabs.All.Count} tabs");
     }
 
-    /// <summary>Takes the tab away; an app it started is stopped, as closing a view ends it.</summary>
+    /// <summary>Takes the tab away; its view is closed, an app it started is stopped.</summary>
     private void Close(DesktopTab tab)
     {
+        if (tab.View != null)
+            Views.Close(tab.View);
         if (tab.Running is { } running && !running.Completion.IsCompleted)
             _ = StopAsync(running);
         bool last = tabs.All.Count == 1;
@@ -95,11 +103,17 @@
     }
 
     /// <summary>
-    /// An app chosen on the home screen opens in its tab. No app has a view yet (Desktop-Plan DT3), so it is started as an
-    /// os.net app with its output captured: one that presents takes the screen and gives it back (System-UI-Plan U5.3).
+    /// An app chosen on the home screen opens in its tab: its view when it has one (a one-tab app already open shows its
+    /// tab instead); else it is started as an os.net app with its output captured, and one that presents takes the screen
+    /// and gives it back (System-UI-Plan U5.3).
     /// </summary>
     private void Choose(DesktopTab tab, AppEntry app, string commandLine)
     {
+        if (app.HasView)
+        {
+            OpenView(tab, app);
+            return;
+        }
         IRunningApp running;
         try
         {
@@ -118,6 +132,43 @@
         (tab.App, tab.Running) = (app, running);
         Console.WriteLine($"desktop: started {running.Name} as {running.Id} in tab {tab.Id}, {Environment.TickCount64} ms after boot");
     }
+
+    private void OpenView(DesktopTab tab, AppEntry app)
+    {
+        string view = Views.Open(app);
+        if (view == null)
+        {
+            if (tabs.All.FirstOrDefault(t => t.App?.Name == app.Name && t.View != null) is { } open)
+            {
+                tabs.Activate(open);
+                Shown();
+            }
+            else
+                Console.WriteLine($"desktop: {app.Name} has no view to open");
+            return;
+        }
+        (tab.App, tab.View, tab.ViewState) = (app, view, Views.Find(view));
+        Console.WriteLine($"desktop: view {view} opened in tab {tab.Id}, {Environment.TickCount64} ms after boot");
+    }
+
+    private void Reopen(DesktopTab tab)
+    {
+        Views.Reopen(tab.View);
+        tab.ViewState = Views.Find(tab.View);
+        Console.WriteLine($"desktop: view {tab.View} reopened in tab {tab.Id}");
+    }
+
+    /// <summary>A view's title or icon changed, or it ended: its tab follows, and an ended view's page becomes its notice.</summary>
+    private void OnViewChanged(string view) => InvokeAsync(() =>
+    {
+        if (tabs.All.FirstOrDefault(t => t.View == view) is not { } tab)
+            return;
+        DesktopView now = Views.Find(view);
+        if (now is { Ended: true } && tab.ViewState is not { Ended: true })
+            Console.WriteLine($"desktop: view {view} in tab {tab.Id} ended: {now.EndReason}");
+        tab.ViewState = now;
+        StateHasChanged();
+    });
 
     private void OnShortcut(DesktopShortcut shortcut) => InvokeAsync(() =>
     {
@@ -154,5 +205,9 @@
         StateHasChanged();
     });
 
-    public void Dispose() => Host.Shortcut -= OnShortcut;
+    public void Dispose()
+    {
+        Host.Shortcut -= OnShortcut;
+        Views.Changed -= OnViewChanged;
+    }
 }

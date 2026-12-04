@@ -1,0 +1,54 @@
+@page "/"
+
+<PageTitle>Calculator</PageTitle>
+
+<main class="calculator" tabindex="0" @onkeydown="Key">
+    <div class="pending">@arithmetic.Pending</div>
+    <div class="display">@arithmetic.Display</div>
+    <div class="keys">
+        <button class="wide" @onclick="arithmetic.Clear">C</button>
+        <button class="operator" data-key="/" @onclick="() => arithmetic.Operator('/')">÷</button>
+        <button class="operator" data-key="*" @onclick="() => arithmetic.Operator('*')">×</button>
+        @foreach (char digit in "789")
+        {
+            <button data-key="@digit" @onclick="() => arithmetic.Digit(digit)">@digit</button>
+        }
+        <button class="operator" data-key="-" @onclick="() => arithmetic.Operator('-')">−</button>
+        @foreach (char digit in "456")
+        {
+            <button data-key="@digit" @onclick="() => arithmetic.Digit(digit)">@digit</button>
+        }
+        <button class="operator" data-key="+" @onclick="() => arithmetic.Operator('+')">+</button>
+        @foreach (char digit in "123")
+        {
+            <button data-key="@digit" @onclick="() => arithmetic.Digit(digit)">@digit</button>
+        }
+        <button class="equals" data-key="=" @onclick="arithmetic.Result">=</button>
+        <button class="wide" data-key="0" @onclick="() => arithmetic.Digit('0')">0</button>
+        <button data-key="." @onclick="() => arithmetic.Digit('.')">.</button>
+    </div>
+</main>
+
+@code {
+    private readonly Arithmetic arithmetic = new Arithmetic();
+
+    /// <summary>The keyboard as the keys: digits, the point, the four operators, Enter or = for the result, Escape for C.</summary>
+    private void Key(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case [char c] when char.IsAsciiDigit(c) || c == '.':
+                arithmetic.Digit(c);
+                break;
+            case "+" or "-" or "*" or "/":
+                arithmetic.Operator(e.Key[0]);
+                break;
+            case "Enter" or "=":
+                arithmetic.Result();
+                break;
+            case "Escape":
+                arithmetic.Clear();
+                break;
+        }
+    }
+}

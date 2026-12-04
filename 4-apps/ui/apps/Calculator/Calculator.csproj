@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <!-- Calculator (Desktop-Plan.md §2): a small stock Blazor app, the template for os.net's apps. Shaped as `dotnet new
+       blazor`'s (its startup, App.razor rendering the document, a routed page with PageTitle, its sheet and icon in wwwroot),
+       it runs in a window of its own on any platform, or as a view in a tab of the desktop by its startup alone. -->
+  <PropertyGroup>
+    <AssemblyName>calculator</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Its files are read from disk, not served: no .gz or .br beside them (as BlazorNative.Sdk sets). -->
+    <CompressionEnabled>false</CompressionEnabled>
+    <OsNetImage>DiskAspNetApp</OsNetImage>
+    <OsNetAppTitle>Calculator</OsNetAppTitle>
+    <OsNetAppIcon>wwwroot/calculator.svg</OsNetAppIcon>
+    <OsNetAppView>true</OsNetAppView>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="BlazorNative.Components" />
+  </ItemGroup>
+</Project>

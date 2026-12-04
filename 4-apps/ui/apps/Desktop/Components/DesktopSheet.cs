@@ -74,6 +74,10 @@ public static class DesktopSheet
         .app-title { font-size: 18px; font-weight: bold; }
         .app-state { color: var(--os-muted); }
         .stop { margin-left: auto; padding: 4px 14px; border: 1px solid var(--os-border); border-radius: 6px; background: var(--os-surface); }
+        .view { display: block; width: 100%; height: 100%; border: 0; background: #ffffff; }
+        .ended { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 24px 32px; }
+        .notice { margin: 0; color: var(--os-muted); }
+        .reopen { padding: 6px 16px; border: 1px solid var(--os-border); border-radius: 6px; background: var(--os-surface); }
         .output { flex: 1; margin: 0; padding: 12px; overflow: auto; border-radius: 8px; background: var(--os-surface);
                   font-family: monospace; font-size: 13px; white-space: pre-wrap; }
         """;

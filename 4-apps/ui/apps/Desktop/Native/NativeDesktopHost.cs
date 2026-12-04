@@ -53,25 +53,6 @@ public sealed class NativeDesktopHost : IDesktopHost, IDisposable
 
     public double WidthOf(ElementReference element) => _window.Page == null ? 0 : element.GetBoundingClientRect().Width;
 
-    public Task LaidOut()
-    {
-        if (IsLaidOut)
-            return Task.CompletedTask;
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Check(double time)
-        {
-            if (IsLaidOut)
-                done.TrySetResult();
-            else
-                _window.RequestAnimationFrame(Check);
-        }
-        _window.RequestAnimationFrame(Check);
-        return done.Task;
-    }
-
-    /// <summary>Frame callbacks run before the frame's layout, so the first frame's sees none yet and asks for the next.</summary>
-    private bool IsLaidOut => _window.Page?.View.Layout.ViewportWidth > 0;
-
     private bool Filter(UiKey key, UiModifiers modifiers, int text, bool down)
     {
         if (ShortcutOf(key, modifiers, text) is not { } shortcut)

@@ -31,6 +31,8 @@
          manifest beside it, its wwwroot merged into /disk/apps/wwwroot, which the apps beside each other share; a file two
          apps both bring fails the build (DataDisk). -->
     <DiskWebRoot Include="$(BnSamples)apps/UiDemo/wwwroot" Endpoints="$(BnSamples)apps/UiDemo/uidemo.staticwebassets.endpoints.json" />
+    <!-- Calculator's, from its build (Desktop-Plan.md DT2; its assets on the disk are first read in the guest in DT3). -->
+    <DiskWebRoot Include="$(MSBuildThisFileDirectory)ui/apps/Calculator/wwwroot" Endpoints="$(BuildDir)bin/Calculator/$(BinTfm)/calculator.staticwebassets.endpoints.json" />
 
     <!-- Libraries every app shares (/disk/shared): loaded once, into the shared load context. The Vulkan samples'
          binding, Vortice.Vulkan, from a package (GPU-Plan.md V3). -->
@@ -47,12 +49,5 @@
     <DiskAspNetApp Include="$(BnSamples)apps/RazorTasks/razortasks.dll" />
     <DiskAspNetApp Include="$(BnSamples)apps/RazorSettings/razorsettings.dll" />
     <DiskAspNetApp Include="$(BnSamples)apps/UiDemo/uidemo.dll" />
-
-    <!-- The packaged samples' manifests for the desktop's home screen (Desktop-Plan.md §4.1; os.net's own apps set
-         OsNetAppTitle in their projects). Each takes the screen when chosen until it is shown as a view (DT3, DT4). -->
-    <AppManifest Include="uidemo" Title="UI demo" Icon="$(MSBuildThisFileDirectory)ui/samples/uidemo.svg" />
-    <AppManifest Include="tasklist" Title="Task list" />
-    <AppManifest Include="razortasks" Title="Task list (Razor)" />
-    <AppManifest Include="settings" Title="Settings sample" />
   </ItemGroup>
 </Project>

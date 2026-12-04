@@ -12,5 +12,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="BlazorNative.Components" />
+    <!-- The web mirror, registered by the desktop's startup when its mode says so (Desktop-Plan §4.4). -->
+    <PackageReference Include="BlazorNative.WebMirror" />
   </ItemGroup>
 </Project>

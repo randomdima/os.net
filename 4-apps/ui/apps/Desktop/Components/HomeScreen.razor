@@ -47,7 +47,6 @@
         if (focusFilter && Shown)
         {
             focusFilter = false;
-            await Host.LaidOut();
             await filterField.FocusAsync();
         }
     }

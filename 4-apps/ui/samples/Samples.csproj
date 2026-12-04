@@ -14,4 +14,16 @@
     <RemoveDir Directories="$(OutDir)apps;$(OutDir)pages" />
     <Copy SourceFiles="@(_Sample)" DestinationFiles="@(_Sample->'$(OutDir)$([MSBuild]::MakeRelative('$(PkgBlazorNative_Samples)/', '%(FullPath)'))')" />
   </Target>
+
+  <!-- The packaged samples' manifests for the desktop's home screen (Desktop-Plan.md §4.1), returned with the image items
+       as os.net's own apps' are (Directory.Build.targets, OsNetImageItems). UI demo is a view (DT2; in the guest from DT4);
+       the others take the screen when chosen. -->
+  <Target Name="SampleAppManifests" BeforeTargets="OsNetImageItems">
+    <ItemGroup>
+      <_OsNetImageItem Include="uidemo" Kind="AppManifest" Project="$(MSBuildProjectFullPath)" Title="UI demo" Icon="$(MSBuildProjectDirectory)/uidemo.svg" View="true" />
+      <_OsNetImageItem Include="tasklist" Kind="AppManifest" Project="$(MSBuildProjectFullPath)" Title="Task list" />
+      <_OsNetImageItem Include="razortasks" Kind="AppManifest" Project="$(MSBuildProjectFullPath)" Title="Task list (Razor)" />
+      <_OsNetImageItem Include="settings" Kind="AppManifest" Project="$(MSBuildProjectFullPath)" Title="Settings sample" />
+    </ItemGroup>
+  </Target>
 </Project>
