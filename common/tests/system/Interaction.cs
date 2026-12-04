@@ -318,14 +318,14 @@ namespace OsNet.SystemTest
         /// it ends; Ctrl+Alt+Backspace takes it from the desktop, and the console is shown.
         /// </summary>
         /// <remarks>
-        /// The pixels are the dark theme's (Desktop's ThemeSheet, DesktopSheet): the second tab's place at (540, 9) is the
-        /// strip's surface with one tab, the raised colour of a tab not shown, the page's background for the tab shown; at
-        /// (150, 780) the sidebar's surface expanded, the home page's background collapsed.
+        /// The pixels are the dark theme's (Desktop's ThemeSheet, DesktopSheet): the second tab's place at (540, 3) is the
+        /// strip's surface with one tab or a tab not shown (which has no background of its own), the page's background for
+        /// the tab shown; at (150, 780) the sidebar's surface expanded, the home page's background collapsed.
         /// </remarks>
         public static List<string> DriveDesktop(Machine machine)
         {
-            (int, int, int) surface = (0x1E, 0x29, 0x3B), raised = (0x33, 0x41, 0x55), background = (0x0F, 0x17, 0x2A);
-            (int X, int Y) secondTab = (540, 9), sidebar = (150, 780);
+            (int, int, int) surface = (0x1B, 0x1F, 0x22), background = (0x12, 0x15, 0x17);
+            (int X, int Y) secondTab = (540, 3), sidebar = (150, 780);
             var failures = new List<string>();
 
             void Keys(params string[] names)
@@ -375,7 +375,7 @@ namespace OsNet.SystemTest
                 Chord("ctrl", "t");
                 Expect("a second tab, shown", secondTab, background);
                 Chord("ctrl", "tab");
-                Expect("the first tab shown", secondTab, raised);
+                Expect("the first tab shown", secondTab, surface);
                 Chord("ctrl", "tab");
                 Expect("the second tab shown again", secondTab, background);
                 Keys("h", "e", "l", "l", "o", "ret");
@@ -414,9 +414,9 @@ namespace OsNet.SystemTest
 
         private static List<string> DriveViews(Machine machine, bool calculatorAndFault, bool shellsAndDemo)
         {
-            (int, int, int) surface = (0x1E, 0x29, 0x3B);
+            (int, int, int) surface = (0x1B, 0x1F, 0x22);
             (int X, int Y) sidebar = (150, 780);
-            (int X, int Y) calculator = (334, 183), faulty = (606, 183), shell = (1150, 183), uidemo = (1014, 298);
+            (int X, int Y) calculator = (334, 104), faulty = (606, 104), shell = (1150, 104), uidemo = (1014, 216);
             var failures = new List<string>();
             int from = machine.Transcript.Length;
 

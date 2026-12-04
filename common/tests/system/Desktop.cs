@@ -22,8 +22,8 @@ namespace OsNet.SystemTest
         private const int Width = 1280, Height = 800;
         private const string Shown = ".page:not(.hidden)", Frame = ".page:not(.hidden) iframe";
 
-        private static readonly (int, int, int) DarkSurface = (0x1E, 0x29, 0x3B), DarkBackground = (0x0F, 0x17, 0x2A),
-            LightSurface = (0xE2, 0xE8, 0xF0), LightBackground = (0xF1, 0xF5, 0xF9), WarnLine = (0xFE, 0xF3, 0xC7);
+        private static readonly (int, int, int) DarkSurface = (0x1B, 0x1F, 0x22), DarkBackground = (0x12, 0x15, 0x17),
+            LightSurface = (0xEC, 0xEE, 0xED), LightBackground = (0xFA, 0xFB, 0xFA), WarnLine = (0xFE, 0xF3, 0xC7);
 
         [GeneratedRegex(@"desktop: first frame presented, [\d.]+ ms on the app thread, (\d+) ms after boot")]
         private static partial Regex FirstFrame();

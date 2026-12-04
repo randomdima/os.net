@@ -111,8 +111,9 @@ namespace OsNet.SystemTest
                 "document.querySelectorAll('.tab')[0].classList.contains('active')");
             steps.Check("the second tab clicked is shown", () => steps.Click(".tab:nth-child(2)"), "desktop: tab 2 shown (2 of 2",
                 "document.querySelectorAll('.tab')[1].classList.contains('active')");
-            steps.Check("home's filter typed in", () => { steps.Click(".page:not(.hidden) .filter"); viewer.Type("calc"); }, null,
-                "document.querySelector('.page:not(.hidden) .filter').value === 'calc' && document.querySelectorAll('.page:not(.hidden) .tile').length === 1");
+            // Home's centre is below its tiles: the click focuses home itself, where typing filters.
+            steps.Check("home filtered by typing", () => { steps.Click(".page:not(.hidden) .home"); viewer.Type("calc"); }, null,
+                "document.querySelector('.page:not(.hidden) .query')?.textContent === 'calc' && document.querySelectorAll('.page:not(.hidden) .tile').length === 1");
             if (views)
             {
                 steps.Check("Calculator opened from home", () => steps.Click(".page:not(.hidden) .tile[data-app=calculator]"), "desktop: view calculator opened in tab 2",

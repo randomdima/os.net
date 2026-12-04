@@ -24,12 +24,12 @@ public enum DesktopAccent
 /// desktop's page and its views style with <c>var(--os-…)</c>, their own rules winning.
 /// </summary>
 /// <remarks>
-/// Tokens: <c>--os-background</c> (the page), <c>--os-surface</c> (panels, the sidebar), <c>--os-raised</c> (tabs not shown,
-/// tiles, controls), <c>--os-border</c>, <c>--os-text</c>, <c>--os-muted</c> (secondary text), <c>--os-accent</c> and
+/// Tokens: <c>--os-background</c> (the page), <c>--os-surface</c> (panels, the sidebar), <c>--os-raised</c> (fields, controls,
+/// what is hovered on a surface), <c>--os-border</c>, <c>--os-text</c>, <c>--os-muted</c> (secondary text), <c>--os-accent</c> and
 /// <c>--os-accent-text</c> (what is chosen or focused, and text on it), <c>--os-accent-soft</c> (a translucent accent for
 /// selected or hovered backgrounds), <c>--os-shadow</c> (a <c>box-shadow</c> colour), and <c>--os-swatch-NAME</c>, each
-/// accent's colour in this theme, for a palette to show. The system tests read the dark theme's background, surface and
-/// raised colours as pixels (Interaction.cs, DriveDesktop).
+/// accent's colour in this theme, for a palette to show. The system tests read both themes' background and surface
+/// colours as pixels (Interaction.cs, DriveDesktop; Desktop.cs).
 /// </remarks>
 public static class ThemeSheet
 {
@@ -50,11 +50,11 @@ public static class ThemeSheet
         [DesktopAccent.Emerald] = new("#34d399", "#0f172a", "#047857", "#ffffff"),
     };
 
-    private const string Dark = "--os-background: #0f172a; --os-surface: #1e293b; --os-raised: #334155; --os-border: #475569; "
-        + "--os-text: #e2e8f0; --os-muted: #94a3b8; --os-shadow: rgba(0, 0, 0, 0.45); ";
+    private const string Dark = "--os-background: #121517; --os-surface: #1b1f22; --os-raised: #282d31; --os-border: #363c41; "
+        + "--os-text: #e9edef; --os-muted: #959ea5; --os-shadow: rgba(0, 0, 0, 0.5); ";
 
-    private const string Light = "--os-background: #f1f5f9; --os-surface: #e2e8f0; --os-raised: #ffffff; --os-border: #cbd5e1; "
-        + "--os-text: #0f172a; --os-muted: #475569; --os-shadow: rgba(15, 23, 42, 0.14); ";
+    private const string Light = "--os-background: #fafbfa; --os-surface: #eceeed; --os-raised: #ffffff; --os-border: #d5dad8; "
+        + "--os-text: #1a1e1d; --os-muted: #5d6664; --os-shadow: rgba(18, 24, 22, 0.12); ";
 
     public static string Css(DesktopTheme theme, DesktopAccent accent)
     {

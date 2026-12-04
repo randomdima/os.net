@@ -258,9 +258,11 @@ public class DesktopTests
         Assert.Equal(SquareIcon, Attribute(triangle.FirstElementChild, "src"));
         Assert.True(desk.Within(desk.ShownPage, "tile").First().FirstElementChild.HasClass("monogram"));
 
-        Element filter = desk.Within(desk.ShownPage, "filter").Single();
-        Assert.Same(filter, desk.Interaction.Focused);                             // a home screen shown takes the focus
-        desk.Type("gre");
+        Assert.Empty(desk.Within(desk.ShownPage, "query"));                        // no field: nothing typed, nothing shown
+        Assert.Same(desk.Within(desk.ShownPage, "home").Single(), desk.Interaction.Focused);   // a home screen shown takes the focus
+        desk.Type("grex");
+        desk.Key(UiKey.Backspace);
+        Assert.Equal("gre", desk.Within(desk.ShownPage, "query").Single().TextContent);
         Assert.Equal(["greetserver"], desk.Tiles);                                 // found by name, without a manifest
         desk.Key(UiKey.Enter);
         FakeApp started = desk.Apps.Apps.Last();
@@ -279,8 +281,8 @@ public class DesktopTests
         Assert.Same(tiles[0], desk.Interaction.Focused);
         desk.Key(UiKey.ArrowRight);
         Assert.Same(tiles[1], desk.Interaction.Focused);
-        desk.Key(UiKey.ArrowUp);                                                   // one row: up from it is the filter
-        Assert.True(desk.Interaction.Focused.HasClass("filter"));
+        desk.Key(UiKey.ArrowUp);                                                   // one row: up from it is home itself
+        Assert.True(desk.Interaction.Focused.HasClass("home"));
         desk.Key(UiKey.ArrowDown);
         desk.Key(UiKey.ArrowRight);
         desk.Key(UiKey.Enter);
@@ -303,8 +305,8 @@ public class DesktopTests
         Assert.Equal(3, desk.TabTitles.Length);
         Element third = desk.ShownPage;
         Assert.Equal("3", Attribute(third, "data-tab"));
-        Assert.Equal("", desk.Within(third, "filter").Single().Control.Value);    // the key was the desktop's: nothing typed
-        Assert.Same(desk.Within(third, "filter").Single(), desk.Interaction.Focused);
+        Assert.Empty(desk.Within(third, "query"));                                 // the key was the desktop's: nothing typed
+        Assert.Same(desk.Within(third, "home").Single(), desk.Interaction.Focused);
 
         string Shown() => Attribute(desk.ShownPage, "data-tab");
         desk.Key(UiKey.Tab, UiModifiers.Control);
@@ -379,7 +381,7 @@ public class DesktopTests
     }
 
     [Fact]
-    public void TheSidebarsWidgetsTickTogetherAndItCollapsesToARailOfTheTabs()
+    public void TheSidebarsWidgetsTickTogetherAndItCollapsesToARailOfReadouts()
     {
         using var desk = new Desk();
         Assert.Equal("12:34:56", desk.Within(desk.Class("clock").Single(), "value").Single().TextContent);
@@ -405,10 +407,7 @@ public class DesktopTests
         desk.Ctrl('t');
         desk.Ctrl('b');
         Assert.True(desk.Class("sidebar").Single().HasClass("rail"));
-        Assert.Equal(["Hello", "New tab"], desk.Class("rail-tab").Select(t => Attribute(t, "title")));
-        Assert.Equal(["12:34", "CPU 50%", "mem 75%"], desk.Elements().Where(e => e.Parent is Element p && p.HasClass("readouts")).Select(e => e.TextContent));
-        desk.Click(desk.Class("rail-tab").First());
-        Assert.Equal("Hello", desk.ActiveTitle);
+        Assert.Equal(["12:34", "50%CPU", "75%mem"], desk.Elements().Where(e => e.Parent is Element p && p.HasClass("readouts")).Select(e => e.TextContent));
         desk.Click(desk.Class("toggle").Single());
         Assert.False(desk.Class("sidebar").Single().HasClass("rail"));
     }
@@ -425,14 +424,14 @@ public class DesktopTests
             Assert.Contains("--os-background: " + token, served);
         }
         using (var dark = new Desk())
-            Check(dark, 0x0F172AFFu, "#0f172a");
+            Check(dark, 0x121517FFu, "#121517");
         var settings = new FakeSettings();
         settings.Set(SettingKeys.DesktopTheme, "light");
         using var desk = new Desk(settings, false);
-        Check(desk, 0xF1F5F9FFu, "#f1f5f9");
+        Check(desk, 0xFAFBFAFFu, "#fafbfa");
         settings.Set(SettingKeys.DesktopTheme, "dark");                            // as the shell's settings set would
-        desk.Until(() => desk.Elements().Single(e => e.Tag == KnownAtoms.Body).Style.BackgroundColor.Rgba == 0x0F172AFFu, "the page following the store");
-        Check(desk, 0x0F172AFFu, "#0f172a");
+        desk.Until(() => desk.Elements().Single(e => e.Tag == KnownAtoms.Body).Style.BackgroundColor.Rgba == 0x121517FFu, "the page following the store");
+        Check(desk, 0x121517FFu, "#121517");
     }
 
     /// <summary>The accent is the store's <c>desktop.accent</c>, in the theme's shade; a value the store refuses changes nothing.</summary>
@@ -743,9 +742,9 @@ public class DesktopTests
             Assert.False(light.HasClass("chosen"));
             desk.Click(view, light);
             desk.Until(() => settings.Get(SettingKeys.DesktopTheme) == "light", "the store set by the view");
-            desk.Until(() => desk.Elements().Single(e => e.Tag == KnownAtoms.Body).Style.BackgroundColor.Rgba == 0xF1F5F9FFu, "the desktop's page light");
+            desk.Until(() => desk.Elements().Single(e => e.Tag == KnownAtoms.Body).Style.BackgroundColor.Rgba == 0xFAFBFAFFu, "the desktop's page light");
             Assert.Equal(BlazorNative.Css.PreferredColorScheme.Light, desk.Page.View.Frames.PreferencesOf(view.Applier.Frame).ColorScheme);
-            desk.Until(() => Desk.Tree(view.Applier.Document).Single(e => e.Tag == KnownAtoms.Body).Style.BackgroundColor.Rgba == 0xF1F5F9FFu,
+            desk.Until(() => Desk.Tree(view.Applier.Document).Single(e => e.Tag == KnownAtoms.Body).Style.BackgroundColor.Rgba == 0xFAFBFAFFu,
                 "the view's body, styled by the theme sheet it links");
             desk.Until(() => Choice(SettingKeys.DesktopTheme, "light").HasClass("chosen"), "the view's own choice marked");
 

@@ -14,7 +14,7 @@
     <style>@DesktopSheet.Css</style>
 </head>
 <body>
-    <Sidebar Tabs="tabs" Collapsed="collapsed" OnToggle="ToggleSidebar" OnActivate="Activate" OnOpen="OpenLink" />
+    <Sidebar Collapsed="collapsed" OnToggle="ToggleSidebar" OnOpen="OpenLink" />
     <div class="main">
         <TabStrip Tabs="tabs" OnActivate="Activate" OnClose="Close" OnNew="NewTab" OnMove="moved => Move(moved.Tab, moved.Index)" />
         <div class="content">

@@ -1,10 +1,12 @@
-@* The home screen (Desktop-Plan.md §2): the installed apps that have a manifest as a grid of tiles, filtered by typing. *@
+@* The home screen (Desktop-Plan.md §2): the installed apps that have a manifest as a grid of tiles, filtered by typing (no field: the typed line shows above the grid while it is not empty). *@
 @inject IAppCatalog Catalog
 @inject IDesktopHost Host
 
-<div class="home">
-    <input class="filter" placeholder="Search apps, or type a command line" value="@filter" @ref="filterField"
-           @oninput="Filter" @onkeydown="FilterKey" />
+<div class="home" tabindex="0" @ref="home" @onkeydown="HomeKey" @onfocus="() => homeFocused = true" @onblur="() => homeFocused = false">
+    @if (filter.Length > 0)
+    {
+        <div class="query">@filter<span class="caret"></span></div>
+    }
     <div class="grid" @ref="grid">
         @for (int i = 0; i < shown.Count; i++)
         {
@@ -19,12 +21,12 @@
     </div>
     @if (shown.Count == 0)
     {
-        <p class="hint">No app matches. Enter runs the line if its first word names an installed app.</p>
+        <p class="hint">No app matches. Enter runs the line if its first word names an installed app; Esc clears it.</p>
     }
 </div>
 
 @code {
-    /// <summary>Whether the tab is shown: a home screen coming into view takes the focus into its filter.</summary>
+    /// <summary>Whether the tab is shown: a home screen coming into view takes the focus, so typing filters at once.</summary>
     [Parameter] public bool Shown { get; set; }
 
     [Parameter] public EventCallback<HomeChoice> OnChoose { get; set; }
@@ -34,20 +36,25 @@
 
     private string filter = "";
     private List<AppEntry> shown = [];
-    private ElementReference filterField, grid;
+    private ElementReference home, grid;
     private readonly Dictionary<int, ElementReference> tiles = new();
-    private bool focusFilter;
+    private bool focusHome;
+
+    /// <summary>
+    /// The home element itself has the focus, not a tile in it: a tile's keys bubble here, and its Enter and Space are its own.
+    /// </summary>
+    private bool homeFocused;
 
     protected override void OnInitialized() => Refresh();
 
-    protected override void OnParametersSet() => focusFilter |= Shown;
+    protected override void OnParametersSet() => focusHome |= Shown;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (focusFilter && Shown)
+        if (focusHome && Shown)
         {
-            focusFilter = false;
-            await filterField.FocusAsync();
+            focusHome = false;
+            await home.FocusAsync();
         }
     }
 
@@ -62,16 +69,24 @@
             : [.. Catalog.Apps.Where(app => app.Matches(word)).OrderBy(app => app.Rank(word))];
     }
 
-    private void Filter(ChangeEventArgs e)
+    /// <summary>
+    /// A character typed anywhere on home extends the filter (Space only on home itself: on a tile it presses the tile),
+    /// Backspace shortens it, Esc clears it; on home itself Enter opens the first app shown, or runs the line ("triangle 3")
+    /// when its first word names one, and Down goes to the tiles.
+    /// </summary>
+    private async Task HomeKey(KeyboardEventArgs e)
     {
-        filter = (string)e.Value ?? "";
-        Refresh();
-    }
-
-    /// <summary>Enter opens the first app shown, or runs the line ("triangle 3") when its first word names one; Down goes to the tiles.</summary>
-    private async Task FilterKey(KeyboardEventArgs e)
-    {
-        if (e.Key == "Enter")
+        if (e.CtrlKey || e.AltKey || e.MetaKey)
+            return;
+        if (e.Key.Length == 1 && (e.Key != " " || homeFocused))
+            await SetFilter(filter + e.Key);
+        else if (e.Key == "Backspace" && filter.Length > 0)
+            await SetFilter(filter[..^1]);
+        else if (e.Key == "Escape" && filter.Length > 0)
+            await SetFilter("");
+        else if (!homeFocused)
+            return;
+        else if (e.Key == "Enter")
         {
             string line = filter.Trim();
             string first = line.Split(' ', 2)[0];
@@ -84,7 +99,16 @@
             await tiles[0].FocusAsync();
     }
 
-    /// <summary>The arrows move between tiles as they are laid out: Up from the first row goes back to the filter.</summary>
+    /// <summary>The tiles are made anew for the filter, so the focus goes back to home, where the next key continues it.</summary>
+    private async Task SetFilter(string value)
+    {
+        filter = value;
+        Refresh();
+        if (!homeFocused)
+            await home.FocusAsync();
+    }
+
+    /// <summary>The arrows move between tiles as they are laid out: Up from the first row goes back to home itself.</summary>
     private async Task TileKey(KeyboardEventArgs e, int at)
     {
         int columns = Math.Max(1, (int)((Host.WidthOf(grid) + Gap) / TileStep));
@@ -99,7 +123,7 @@
         if (next == at)
             return;
         if (next < 0)
-            await filterField.FocusAsync();
+            await home.FocusAsync();
         else if (next < shown.Count)
             await tiles[next].FocusAsync();
     }

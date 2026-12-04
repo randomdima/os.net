@@ -1,4 +1,4 @@
-@* The sidebar (Desktop-Plan.md §2): widgets on the one merged tick; collapsed, a rail of the open tabs and compact readouts. *@
+@* The sidebar (Desktop-Plan.md §2): widgets on the one merged tick; collapsed, a rail of compact readouts only (the strip has the tabs). *@
 @implements IDisposable
 @inject DesktopStatus Status
 @inject IDesktopRemote Remote
@@ -7,22 +7,14 @@
 {
     <aside class="sidebar rail">
         <button class="toggle" title="Expand the sidebar (Ctrl+B)" @onclick="OnToggle">»</button>
-        <div class="rail-tabs">
-            @foreach (DesktopTab tab in Tabs.All)
-            {
-                <button @key="tab.Id" class="@(tab == Tabs.Active ? "rail-tab active" : "rail-tab")" title="@tab.Title" data-tab="@tab.Id" @onclick="() => OnActivate.InvokeAsync(tab)">
-                    <TabIcon Tab="tab" />
-                </button>
-            }
-        </div>
+        @* Each value over its unit: "CPU 50%" on one line does not fit the rail's 41 px. *@
         <div class="readouts">
             <span class="now">@readings.ShortClock</span>
-            <span>CPU @readings.CpuPercent.ToString("F0")%</span>
-            <span>mem @readings.MemoryPercent%</span>
+            <span class="readout cpu"><b>@readings.CpuPercent.ToString("F0")%</b><span class="unit">CPU</span></span>
+            <span class="readout memory"><b>@readings.MemoryPercent%</b><span class="unit">mem</span></span>
             @if (remote.Serving)
             {
-                @* The count over its unit: "0 viewers" on one line wraps in the rail's 44 px. *@
-                <span class="remote" title="@($"{ViewerCount}, {remote.Url}")"><b>@remote.Viewers</b><span class="unit">@(remote.Viewers == 1 ? "viewer" : "viewers")</span></span>
+                <span class="readout remote" title="@($"{ViewerCount}, {remote.Url}")"><b>@remote.Viewers</b><span class="unit">@(remote.Viewers == 1 ? "viewer" : "viewers")</span></span>
             }
         </div>
     </aside>
@@ -79,13 +71,9 @@ else
 }
 
 @code {
-    [Parameter, EditorRequired] public DesktopTabs Tabs { get; set; }
-
     [Parameter] public bool Collapsed { get; set; }
 
     [Parameter] public EventCallback OnToggle { get; set; }
-
-    [Parameter] public EventCallback<DesktopTab> OnActivate { get; set; }
 
     /// <summary>A widget was activated (a click, Enter or Space): what it opens (<see cref="WidgetLink"/>).</summary>
     [Parameter] public EventCallback<WidgetLink> OnOpen { get; set; }
