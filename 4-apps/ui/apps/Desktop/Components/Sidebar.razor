@@ -1,6 +1,7 @@
 @* The sidebar (Desktop-Plan.md §2): widgets on the one merged tick; collapsed, a rail of the open tabs and compact readouts. *@
 @implements IDisposable
 @inject DesktopStatus Status
+@inject IDesktopRemote Remote
 
 @if (Collapsed)
 {
@@ -18,6 +19,10 @@
             <span class="now">@readings.ShortClock</span>
             <span>CPU @readings.CpuPercent.ToString("F0")%</span>
             <span>mem @readings.MemoryPercent%</span>
+            @if (remote.Serving)
+            {
+                <span class="remote" title="@remote.Url">@ViewerCount</span>
+            }
         </div>
     </aside>
 }
@@ -54,6 +59,21 @@ else
             <div class="label">Network</div>
             <div class="value">@(readings.NetworkUp ? readings.NetworkAddress : "offline")</div>
         </section>
+        @if (remote.Shown)
+        {
+            <section class="widget remote">
+                <div class="label">Remote</div>
+                <div class="value">@RemoteValue</div>
+                @if (remote.Url != null)
+                {
+                    <div class="detail url">@remote.Url</div>
+                }
+                @if (remote.Next != null)
+                {
+                    <div class="detail next">@remote.Next from the next start</div>
+                }
+            </section>
+        }
     </aside>
 }
 
@@ -70,12 +90,32 @@ else
     [Parameter] public EventCallback<WidgetLink> OnOpen { get; set; }
 
     private WidgetReadings readings;
+    private RemoteStatus remote;
 
     protected override void OnInitialized()
     {
         readings = Status.Current;
+        remote = Remote.Status;
         Status.Ticked += OnTick;
+        Remote.Changed += OnRemoteChanged;
     }
+
+    private string ViewerCount => remote.Viewers == 1 ? "1 viewer" : $"{remote.Viewers} viewers";
+
+    /// <summary>The mode, and with the mirror its viewers or why it does not serve.</summary>
+    private string RemoteValue => remote.Mode switch
+    {
+        "mirror" or "mirror+web" when remote.Serving => $"{remote.Mode} · {ViewerCount}",
+        "mirror" or "mirror+web" => $"{remote.Mode} · not serving",
+        _ => remote.Mode,
+    };
+
+    /// <summary>A viewer came or went, or the stored mode changed: drawn at once, not at the next tick.</summary>
+    private void OnRemoteChanged() => InvokeAsync(() =>
+    {
+        remote = Remote.Status;
+        StateHasChanged();
+    });
 
     /// <summary>The tick's readings, drawn at the UI thread's next turn: one render of the sidebar a second.</summary>
     private void OnTick() => InvokeAsync(() =>
@@ -94,5 +134,9 @@ else
     private static string Fill(double percent)
         => FormattableString.Invariant($"width: 100%; transform: scaleX({Math.Clamp(percent, 0, 100) / 100:0.###})");
 
-    public void Dispose() => Status.Ticked -= OnTick;
+    public void Dispose()
+    {
+        Status.Ticked -= OnTick;
+        Remote.Changed -= OnRemoteChanged;
+    }
 }

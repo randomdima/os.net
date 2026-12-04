@@ -1,0 +1,8 @@
+{
+  "$schema": "./image.schema.json",
+  "extends": "desktop",
+  "description": "The desktop in mirror mode (4-apps/ui/Desktop-Plan.md DT7): the desktop image with remote.mode=mirror as the settings store's default, so the desktop serves its live document, tabs and views to browsers on port 8082 of every interface, with no authentication (security is out of scope for the remote modes until they are meant for use beyond development). In QEMU with Venus: dotnet run --project common/tools/qemu -- --image=desktop-mirror, which forwards 127.0.0.1:8082 ($OSNET_MIRROR_PORT) to it; open http://127.0.0.1:8082/ in a browser. The mode is read at the desktop's start: settings set remote.mode local in the shell takes effect when the desktop starts again. The mirror tier (dotnet build -t:MirrorTest) boots it.",
+  "config": {
+    "remote.mode": "mirror"
+  }
+}

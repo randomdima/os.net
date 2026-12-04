@@ -68,10 +68,17 @@ namespace OsNet.Qemu
         /// <summary>The host's port on 127.0.0.1 forwarded to the guest's <see cref="GuestAdminPort"/>; 0 for none.</summary>
         public int AdminPort { get; init; }
 
+        /// <summary>The desktop's web mirror's port in the guest: the settings store's default <c>remote.mirror.port</c> (Desktop-Plan.md DT6, DT7).</summary>
+        public const int GuestMirrorPort = 8082;
+
+        /// <summary>The host's port on 127.0.0.1 forwarded to the guest's <see cref="GuestMirrorPort"/>; 0 for none.</summary>
+        public int MirrorPort { get; init; }
+
         /// <summary>QEMU's user network with the forwards asked for: DHCP, the host as gateway 10.0.2.2.</summary>
         private string UserNetwork()
             => "user,id=net0" + (HttpPort != 0 ? $",hostfwd=tcp:127.0.0.1:{HttpPort}-:8080" : "")
-                + (AdminPort != 0 ? $",hostfwd=tcp:127.0.0.1:{AdminPort}-:{GuestAdminPort}" : "");
+                + (AdminPort != 0 ? $",hostfwd=tcp:127.0.0.1:{AdminPort}-:{GuestAdminPort}" : "")
+                + (MirrorPort != 0 ? $",hostfwd=tcp:127.0.0.1:{MirrorPort}-:{GuestMirrorPort}" : "");
 
         /// <summary>
         /// The virtio keyboard; without it the guest's keys come from the PS/2 keyboard, since QEMU gives them to the last

@@ -79,6 +79,12 @@ namespace OsNet.Network
         public uint DnsServer { get; private set; }
         public ReadOnlySpan<byte> MacAddress => _mac;
 
+        /// <summary>The interface's MTU (1500 before one is attached).</summary>
+        public int Mtu => _mtu;
+
+        /// <summary>The loopback's MTU, as the stack sends to its own addresses.</summary>
+        public static int LoopbackMaximum => LoopbackMtu;
+
         /// <summary>Frames dropped because the interface's transmit ring was full, or because ARP got no answer.</summary>
         public long Dropped { get; private set; }
 

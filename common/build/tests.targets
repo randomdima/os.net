@@ -244,6 +244,38 @@
           StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 
+  <!-- The mirror tier (Desktop-Plan.md DT7), opt-in: the desktop-mirror image under Venus, as VenusTest needs it, with
+       Chromium on the development machine (a Mirror tool of prerequisites.targets) as the desktop's viewer through a port
+       forwarded to the guest's 8082. The system test's mirror mode (common/tests/system/Mirror.cs) compares the guest's
+       VNC frame with the viewer's after each step, closes a viewer that sends a malformed message, reads the remote
+       widget's count, and counts the desktop's frames with the mirror off and on with no viewer. Frames that disagree are
+       kept in build/mirror. MirrorViews=true also opens Calculator from the viewer and computes in its view: off until
+       views run in the guest (Desktop-Plan.md DT3, Tech-Debt S145). -->
+  <PropertyGroup>
+    <_MirrorMode>--mirror</_MirrorMode>
+    <_MirrorMode Condition="'$(MirrorViews)' == 'true'">--mirror=views</_MirrorMode>
+  </PropertyGroup>
+  <Target Name="MirrorTest">
+    <Exec Command="$(GpuHarnessRunner) preflight" IgnoreExitCode="true" StandardOutputImportance="high">
+      <Output TaskParameter="ExitCode" PropertyName="_Preflight" />
+    </Exec>
+    <Error Condition="'$(_Preflight)' != '0' and '$(_Preflight)' != '77'" Text="Venus preflight failed (exit $(_Preflight))." />
+    <CallTarget Targets="_MirrorTest" Condition="'$(_Preflight)' == '0'" />
+  </Target>
+
+  <Target Name="_MirrorTest" DependsOnTargets="TestPrerequisites;Images;ImageInputs">
+    <OsNetFindTools Tools="@(HostTool->WithMetadataValue('Mirror', 'true'))" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BootImage" Properties="Image=desktop-mirror">
+      <Output TaskParameter="TargetOutputs" PropertyName="_MirrorIso" />
+    </MSBuild>
+    <Copy SourceFiles="$(DataDisk)" DestinationFiles="$(BuildDir)mirror-disk.img" />
+    <Exec Command="$(SystemTestRunner) $(_MirrorIso) --smp=$(Smp) --timeout=$(QemuTimeout) --venus $(_MirrorMode) --fonts=$(BuildDir)data-disk/apps/fonts --capture=$(BuildDir)mirror --log=$(BuildDir)serial-mirror.log --disk=$(BuildDir)mirror-disk.img"
+          IgnoreExitCode="true" StandardOutputImportance="high" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="_MirrorStatus" />
+    </Exec>
+    <Error Condition="'$(_MirrorStatus)' != '0' and '$(_MirrorStatus)' != '77'" Text="Mirror test failed (exit $(_MirrorStatus))." />
+  </Target>
+
   <!-- Network and HTTP measurements on the normal image (the system test in its bench mode): boot time to the host's shell,
        `net bench` against the echo server, and 4-apps/web/Web's latency and throughput through the port forward.
        Profile=1 profiles 4-apps/web/Web's warmed-up load instead (common/tools/profile-report/profile-report.cs build/serial-bench.log

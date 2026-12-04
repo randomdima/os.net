@@ -24,7 +24,7 @@ namespace OsNet.Qemu
         {
             if (png.Length < 8 || !png.AsSpan(0, 8).SequenceEqual(Signature))
                 throw new FormatException("not a PNG");
-            int width = 0, height = 0;
+            int width = 0, height = 0, channels = 3;
             var idat = new MemoryStream();
             for (int at = 8; at + 12 <= png.Length;)
             {
@@ -39,8 +39,9 @@ namespace OsNet.Qemu
                 {
                     width = BinaryPrimitives.ReadInt32BigEndian(body);
                     height = BinaryPrimitives.ReadInt32BigEndian(body[4..]);
-                    if (body[8] != 8 || body[9] != 2 || body[12] != 0)
-                        throw new FormatException("PNG: not 8-bit RGB without interlacing");
+                    if (body[8] != 8 || body[9] is not (2 or 6) || body[12] != 0)
+                        throw new FormatException("PNG: not 8-bit RGB or RGBA without interlacing");
+                    channels = body[9] == 6 ? 4 : 3;
                 }
                 else if (kind == "IDAT")
                     idat.Write(body);
@@ -52,20 +53,20 @@ namespace OsNet.Qemu
             var raw = new MemoryStream();
             using (var zlib = new ZLibStream(idat, CompressionMode.Decompress))
                 zlib.CopyTo(raw);
-            int stride = width * 3;
+            int stride = width * channels;
             byte[] data = raw.ToArray();
             if (width <= 0 || height <= 0 || data.Length != height * (stride + 1))
                 throw new FormatException($"PNG: {data.Length} bytes of rows for {width}x{height}");
-            var rgb = new byte[height * stride];
+            var pixels = new byte[height * stride];
             for (int y = 0; y < height; y++)
             {
                 byte filter = data[y * (stride + 1)];
-                Span<byte> row = rgb.AsSpan(y * stride, stride);
+                Span<byte> row = pixels.AsSpan(y * stride, stride);
                 data.AsSpan(y * (stride + 1) + 1, stride).CopyTo(row);
-                ReadOnlySpan<byte> up = y == 0 ? new byte[stride] : rgb.AsSpan((y - 1) * stride, stride);
+                ReadOnlySpan<byte> up = y == 0 ? new byte[stride] : pixels.AsSpan((y - 1) * stride, stride);
                 for (int i = 0; i < stride; i++)
                 {
-                    int left = i >= 3 ? row[i - 3] : 0, above = up[i], aboveLeft = i >= 3 ? up[i - 3] : 0;
+                    int left = i >= channels ? row[i - channels] : 0, above = up[i], aboveLeft = i >= channels ? up[i - channels] : 0;
                     row[i] += filter switch
                     {
                         0 => 0,
@@ -77,6 +78,11 @@ namespace OsNet.Qemu
                     };
                 }
             }
+            if (channels == 3)
+                return new PngImage(width, height, pixels);
+            var rgb = new byte[width * height * 3];             // alpha dropped: Chromium's screenshots are opaque
+            for (int p = 0; p < width * height; p++)
+                pixels.AsSpan(p * 4, 3).CopyTo(rgb.AsSpan(p * 3));
             return new PngImage(width, height, rgb);
         }
 

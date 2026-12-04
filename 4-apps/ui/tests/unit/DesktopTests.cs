@@ -749,4 +749,76 @@ public class DesktopTests
             File.Delete(file);
         }
     }
+
+    /// <summary>
+    /// Desktop-Plan DT7: the remote mode is the settings store's, read at start, and <c>--Mirror</c> overrides the mirror for a
+    /// run; the store's address and port, an IPv4 any address for every interface.
+    /// </summary>
+    [Fact]
+    public void TheRemoteModeIsTheStoresAtStartAndMirrorOverridesIt()
+    {
+        static FakeSettings Store(params (string Key, string Value)[] values)
+        {
+            var store = new FakeSettings();
+            foreach ((string key, string value) in values)
+                Assert.True(store.Set(key, value));
+            return store;
+        }
+        RemoteChoice stored = DesktopStartup.RemoteOf(null, Store(("remote.mode", "mirror+web")));
+        Assert.Equal(new RemoteChoice("mirror+web", System.Net.IPAddress.Any, 8082, FromSettings: true), stored);
+        Assert.Equal("mirror+web on 0.0.0.0:8082 (the settings store's)", stored.ToString());
+        Assert.Equal(new RemoteChoice("mirror", System.Net.IPAddress.Parse("10.0.2.15"), 9000, FromSettings: true),
+            DesktopStartup.RemoteOf(null, Store(("remote.mode", "mirror"), ("remote.mirror.address", "10.0.2.15"), ("remote.mirror.port", "9000"))));
+        Assert.Equal(new RemoteChoice("web", null, 0, FromSettings: false), DesktopStartup.RemoteOf("off", Store(("remote.mode", "mirror+web"))));
+        Assert.Equal(new RemoteChoice("mirror", System.Net.IPAddress.Loopback, 0, FromSettings: false), DesktopStartup.RemoteOf("on", new FakeSettings()));
+        Assert.Equal(new RemoteChoice("local", null, 0, FromSettings: true), DesktopStartup.RemoteOf(null, new FakeSettings()));
+        Assert.Equal(new RemoteChoice("local", null, 0, FromSettings: false), DesktopStartup.RemoteOf(null, null));
+    }
+
+    /// <summary>
+    /// Desktop-Plan DT7: with the store's mode <c>mirror</c> the desktop serves its mirror, and the sidebar's remote widget
+    /// shows the mode, the viewers' URL and their count, which follows a viewer joining and leaving; a mode changed in the
+    /// store is shown as the next start's while the mirror serves on. In the local mode the widget is not there.
+    /// </summary>
+    [Fact]
+    public void TheMirrorServesByTheStoredModeAndTheRemoteWidgetCountsItsViewers()
+    {
+        using (var local = new Desk())
+            Assert.Empty(local.Class("remote"));
+
+        int port;
+        using (var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+        {
+            probe.Start();
+            port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        }
+        var settings = new FakeSettings();
+        foreach ((string key, string value) in new[] { ("remote.mode", "mirror"), ("remote.mirror.address", "127.0.0.1"), ("remote.mirror.port", port.ToString(System.Globalization.CultureInfo.InvariantCulture)) })
+            Assert.True(settings.Set(key, value));
+        using var desk = new Desk(settings, false);
+        var mirror = (BlazorNative.WebMirror.WebMirrorService)desk.Host.Services.GetService(typeof(BlazorNative.WebMirror.WebMirrorService));
+        Assert.NotNull(mirror?.Url);
+        var url = new Uri(mirror.Url);
+        string Widget(string part) => desk.Within(desk.Class("remote").Single(), part).Single().TextContent;
+        desk.Frames();
+        Assert.Equal("mirror · 0 viewers", Widget("value"));
+        Assert.Equal(mirror.Url, Widget("url"));
+
+        using var viewer = new System.Net.WebSockets.ClientWebSocket();
+        viewer.Options.SetRequestHeader("Origin", $"http://{url.Authority}");
+        Assert.True(Ended(viewer.ConnectAsync(new Uri($"ws://{url.Authority}/_blazor-native/mirror"), CancellationToken.None)));
+        Assert.Equal(System.Net.WebSockets.WebSocketState.Open, viewer.State);
+        desk.Until(() => Widget("value") == "mirror · 1 viewer", "the widget to count the viewer");
+
+        desk.Ctrl('b');
+        Assert.Equal("1 viewer", desk.Elements().Single(e => e.HasClass("remote") && e.Parent is Element p && p.HasClass("readouts")).TextContent);
+        desk.Ctrl('b');
+
+        settings.Set("remote.mode", "local");
+        desk.Until(() => desk.Within(desk.Class("remote").Single(), "next").SingleOrDefault()?.TextContent == "local from the next start", "the next start's mode");
+        Assert.Equal("mirror · 1 viewer", Widget("value"));
+
+        viewer.Abort();
+        desk.Until(() => Widget("value") == "mirror · 0 viewers", "the widget to count the viewer gone");
+    }
 }

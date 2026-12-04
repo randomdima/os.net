@@ -4,7 +4,7 @@ using Microsoft.Extensions.Configuration;
 using OsNet.Apps;
 using OsNet.Devices;
 
-// desktop [SECONDS]: os.net's desktop (Desktop-Plan.md), a stock Blazor app on Blazor Native's hosting model: tabs of the
+// desktop [SECONDS] [--Mirror=off|on|PORT|ADDRESS:PORT]: os.net's desktop (Desktop-Plan.md), a stock Blazor app on Blazor Native's hosting model: tabs of the
 // home screen and the apps chosen there, beside a sidebar of system widgets. Its theme and sidebar are the settings
 // store's (desktop.theme, desktop.sidebar). Ends after SECONDS when given.
 IServiceProvider host = OsNet.Runtime.App.Services;

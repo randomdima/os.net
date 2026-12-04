@@ -68,7 +68,8 @@ namespace OsNet.Qemu
             With no image, build/osnet-run.iso, which `dotnet build` makes (with --device, build/osnet-device.iso, which
             `dotnet build -p:Image=device` makes). An interactive run gives QEMU the terminal for the
             serial console and forwards 127.0.0.1:$OSNET_HTTP_PORT (8080) to the guest's 8080, where `run httpd` listens,
-            and 127.0.0.1:$OSNET_ADMIN_PORT (8081) to the admin service's 8081.
+            and 127.0.0.1:$OSNET_ADMIN_PORT (8081) to the admin service's 8081, and 127.0.0.1:$OSNET_MIRROR_PORT (8082)
+            to the desktop's web mirror (Desktop-Plan.md DT7: --image=desktop-mirror, then http://127.0.0.1:8082/).
             """;
 
         /// <summary>isa-debug-exit: QEMU's status is (value &lt;&lt; 1) | 1; the value is OsNet.Kernel.Platform.QemuDebugExit's.</summary>
@@ -259,6 +260,7 @@ namespace OsNet.Qemu
                     : forwards ? freePorts[0] : 0,
                 AdminPort = !test ? int.Parse(Environment.GetEnvironmentVariable("OSNET_ADMIN_PORT") ?? $"{QemuMachine.GuestAdminPort}", CultureInfo.InvariantCulture)
                     : forwards ? freePorts[1] : 0,
+                MirrorPort = !test ? int.Parse(Environment.GetEnvironmentVariable("OSNET_MIRROR_PORT") ?? $"{QemuMachine.GuestMirrorPort}", CultureInfo.InvariantCulture) : 0,
                 Tcg = options.ContainsKey("tcg"),
                 Reboots = loopClient != null,         // a trial that ends resets into the image, as on the device
             };

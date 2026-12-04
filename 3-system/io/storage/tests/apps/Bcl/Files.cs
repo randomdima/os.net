@@ -37,7 +37,7 @@ namespace OsNet.Apps.Bcl
         {
             string[] files = Directory.GetFiles("/disk/docs").Select(Path.GetFileName).OrderBy(n => n).ToArray();
             string[] roots = Directory.GetDirectories("/").Select(Path.GetFileName).OrderBy(n => n).ToArray();
-            return files.SequenceEqual(new[] { "A long file name.bin", "nested.txt" }) && roots.SequenceEqual(new[] { "apps", "disk", "system" })
+            return files.SequenceEqual(new[] { "A long file name.bin", "nested.txt" }) && roots.SequenceEqual(new[] { "apps", "disk", "etc", "system" })
                 && new FileInfo("/disk/docs/nested.txt").Length == 52;
         }
 

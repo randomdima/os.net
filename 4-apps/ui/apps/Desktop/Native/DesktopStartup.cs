@@ -16,9 +16,13 @@ namespace Desktop;
 /// <list type="bullet">
 /// <item><c>--Manifests=DIR</c>: the apps' folder, with their manifests and assemblies (<c>/disk/apps/</c> by default);</item>
 /// <item><c>--Apps:NAME=PATH</c>: an app's main assembly elsewhere than that folder (the development host's);</item>
-/// <item><c>--Mirror=off|on|PORT|ADDRESS:PORT</c>: the web mirror (Desktop-Plan §4.4, until the settings store holds the
-/// mode, DT6); <c>on</c> serves on the loopback at a free port. Off by default.</item>
+/// <item><c>--Mirror=off|on|PORT|ADDRESS:PORT</c>: the web mirror for this run, over the settings store's mode
+/// (Desktop-Plan §4.4); <c>on</c> serves on the loopback at a free port.</item>
 /// </list>
+/// The remote mode is the settings store's <c>remote.mode</c> with <c>remote.mirror.address</c> and <c>.port</c> (their
+/// defaults the image's <c>config</c>), read once at start: Blazor Native's mirror is a page companion registered before
+/// the host is built, with no way to start or stop it on a running page, so a change applies at the desktop's next start
+/// (Desktop-Plan §9, DT7).
 /// </summary>
 public static class DesktopStartup
 {
@@ -43,9 +47,36 @@ public static class DesktopStartup
             .AddSingleton<IDesktopHost>(provider => provider.GetRequiredService<NativeDesktopHost>());
         if (self != null)
             builder.Services.AddSingleton(self);
-        if (MirrorOf(configuration["Mirror"]) is { } mirror)
-            builder.Services.AddWebMirror(options => (options.Address, options.Port) = mirror);
+        RemoteChoice remote = RemoteOf(configuration["Mirror"], settings);
+        if (remote.Mirrors)
+            builder.Services.AddWebMirror(options => (options.Address, options.Port) = (remote.Address, remote.Port));
+        builder.Services.AddSingleton(remote)
+            .AddSingleton(provider => new NativeDesktopRemote(remote, remote.Mirrors ? provider.GetRequiredService<WebMirrorService>() : null, settings))
+            .AddSingleton<IDesktopRemote>(provider => provider.GetRequiredService<NativeDesktopRemote>());
     }
+
+    /// <summary>
+    /// The remote mode for this start: <paramref name="mirror"/> (<c>--Mirror</c>) when given, for the mirror alone, else
+    /// the settings store's <c>remote.mode</c> and the mirror's address and port; local without a store.
+    /// </summary>
+    public static RemoteChoice RemoteOf(string mirror, ISettingsStore settings)
+    {
+        string stored = settings?.Get(SettingKeys.RemoteMode) ?? "local";
+        bool web = stored is "web" or "mirror+web";
+        if (!string.IsNullOrWhiteSpace(mirror))
+        {
+            (IPAddress Address, int Port)? endpoint = MirrorOf(mirror);
+            return new RemoteChoice(RemoteChoice.ModeOf(endpoint != null, web), endpoint?.Address, endpoint?.Port ?? 0, FromSettings: false);
+        }
+        if (stored is not ("mirror" or "mirror+web"))
+            return new RemoteChoice(stored, null, 0, FromSettings: settings != null);
+        IPAddress address = IPAddress.TryParse(settings.Get(SettingKeys.RemoteMirrorAddress), out IPAddress parsed) ? parsed : IPAddress.Any;
+        int port = int.TryParse(settings.Get(SettingKeys.RemoteMirrorPort), out int number) ? number : DefaultMirrorPort;
+        return new RemoteChoice(stored, address, port, FromSettings: true);
+    }
+
+    /// <summary>The mirror's port when the store gives none: its built-in default (Desktop-Plan §9, DT6).</summary>
+    public const int DefaultMirrorPort = 8082;
 
     /// <summary>
     /// Every installed app whose manifest says it has a view, added to the host's views by its main assembly's path:
@@ -86,6 +117,7 @@ public static class DesktopStartup
         var catalog = services.GetRequiredService<IAppCatalog>();
         Console.WriteLine($"desktop: {catalog.Apps.Count} apps installed, {catalog.Apps.Count(app => app.Listed)} with a manifest");
         WidgetReadings now = services.GetRequiredService<DesktopStatus>().Current;
+        Console.WriteLine($"desktop: remote: {services.GetRequiredService<RemoteChoice>()}");
         Console.WriteLine($"desktop: clock: {now.Now:yyyy-MM-dd HH:mm:ss} {now.Zone} (wall time the host's; time zone {TimeZoneInfo.Local.Id}, the runtime's)");
     }
 }

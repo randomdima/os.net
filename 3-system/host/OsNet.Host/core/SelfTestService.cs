@@ -36,6 +36,7 @@ namespace OsNet.Host
             await Check("host.net_dhcp", DhcpConfiguredAddress);
             await Check("host.net_ping", PingsGatewayAndLoopback);
             await Check("host.net_dns", DnsResolves);
+            await Check("host.net_interfaces", InterfacesListed);
             await Check("host.virtio_net_interrupts", VirtioNetUsesInterrupts);
             await Check("host.app_releases_descriptors", AppReleasesDescriptors);
             await Check("host.apps_share_services", AppsShareServices);
@@ -501,6 +502,29 @@ namespace OsNet.Host
             bool missing = resolver.Resolve("missing.osnet.test", out _, out _) == DnsResolver.Status.NoName;
             bool local = resolver.Resolve("localhost", out _, out uint[] loopback) == DnsResolver.Status.Success && loopback is [IPv4.Loopback];
             return Task.FromResult(echo && multi && alias && missing && local);
+        }
+
+        /// <summary>
+        /// The BCL's interface listing (Desktop-Plan.md DT7): <c>lo</c> and <c>net0</c> up with their IPv4 addresses, net0's
+        /// MAC the stack's, and DHCP's DNS server from the generated <c>/etc/resolv.conf</c>.
+        /// </summary>
+        private Task<bool> InterfacesListed()
+        {
+            System.Net.NetworkInformation.NetworkInterface[] all = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces();
+            string Describe(System.Net.NetworkInformation.NetworkInterface face)
+            {
+                System.Net.NetworkInformation.IPInterfaceProperties properties = face.GetIPProperties();
+                return $"{face.Name} {face.NetworkInterfaceType} {face.OperationalStatus} {face.GetPhysicalAddress()} "
+                    + string.Join(",", properties.UnicastAddresses.Select(a => $"{a.Address}/{a.PrefixLength}")) + " dns "
+                    + string.Join(",", properties.DnsAddresses);
+            }
+            string[] described = [.. all.Select(Describe)];
+            foreach (string line in described)
+                logger.LogInformation("interface: {Interface}", line);
+            string mac = Convert.ToHexString(Network.MacAddress);
+            return Task.FromResult(described is [var lo, var net]
+                && lo.StartsWith("lo Loopback Up  127.0.0.1/8 dns 10.0.2.3", StringComparison.Ordinal)
+                && net == $"net0 Ethernet Up {mac} 10.0.2.15/24 dns 10.0.2.3");
         }
 
         /// <summary>Frames arrive by MSI-X interrupt on the receive queue.</summary>

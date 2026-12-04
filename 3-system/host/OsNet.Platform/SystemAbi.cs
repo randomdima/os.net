@@ -24,6 +24,7 @@ namespace OsNet.Platform
             var vfs = new Vfs();
             foreach (VfsNode directory in RamdiskFileSystem.Directories())
                 vfs.Mount(directory);
+            vfs.Mount(EtcFileSystem.Directory());
             return vfs;
         }
     }

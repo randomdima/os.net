@@ -23,7 +23,7 @@ namespace OsNet.SystemTest
 
                 system-test <image.iso> [--uefi] [--smp=N] [--timeout=SECONDS] [--log=FILE] [--disk=FILE] [--keep-disk-writes]
                             [--only=COMMAND,...] [--bench [--profile]] [--isolation-bench] [--gpu] [--venus[=HOSTMEM]] [--commands=CMD;CMD...]
-                            [--pcap=FILE] [--capture=DIR] [--echo=PORT] [--memory=SIZE] [--reload[=a6|a7|a8|a10] --remote=CLIENT]
+                            [--pcap=FILE] [--capture=DIR] [--echo=PORT] [--memory=SIZE] [--reload[=a6|a7|a8|a10] --remote=CLIENT] [--venus --mirror[=views] [--fonts=DIR]]
 
             Boot reaches the system host's shell. Each step sends a command at a prompt and checks the reply; the steps
             crash the host's shell until the host gives up, drive the nucleus's recovery shell, start the host again from
@@ -52,7 +52,11 @@ namespace OsNet.SystemTest
             whose data disk holds reload images, with resets rebooting the ISO (`dotnet build -t:ReloadTest`); part of it is driven
             by osnet-remote (CLIENT, its .dll) through a forward to the admin service, with the images the build left in the
             ISO's folder under reload/; --reload=a6 runs only its resets and the previous boot's log after each, --reload=a7 only its recovery layers (Remote-Diagnostics-Plan.md A7), --reload=a8 only osnet-remote ensure from the ISO's boot (A8), --reload=a10 only the NMI check's reset of every CPU stopped (A10)
-            (Remote-Diagnostics-Plan.md A6), with --uefi under OVMF. --memory sets the
+            (Remote-Diagnostics-Plan.md A6), with --uefi under OVMF. --venus --mirror runs the mirror tier instead (Desktop-Plan.md
+            DT7; Mirror.cs, `dotnet build -t:MirrorTest`) on the desktop-mirror image: headless Chromium on this machine drives the
+            desktop through a port forwarded to the guest's 8082, the guest's VNC frame and the viewer compared after each step;
+            --fonts=DIR gives Chromium the guest's fonts (build/data-disk/apps/fonts); =views also opens Calculator from the viewer
+            and computes in its view (once views run in the guest, Desktop-Plan.md DT3). --memory sets the
             guest's RAM (QEMU's size syntax, default 512M).
 
             """;
@@ -129,6 +133,7 @@ namespace OsNet.SystemTest
             string vncPath = Path.Combine(work, "vnc.sock");
             int hostPort = FreePort();
             int adminPort = options.ContainsKey("reload") ? FreePort() : 0;
+            int mirrorPort = options.ContainsKey("mirror") ? FreePort() : 0;
             options.TryGetValue("disk", out string disk);
             var qemuMachine = new QemuMachine
             {
@@ -143,6 +148,7 @@ namespace OsNet.SystemTest
                 KeepDiskWrites = options.ContainsKey("keep-disk-writes"),
                 HttpPort = hostPort,
                 AdminPort = adminPort,
+                MirrorPort = mirrorPort,
                 // Without a GPU the suite tests the PS/2 keyboard: QEMU gives keys to the last keyboard the guest enabled,
                 // which a virtio keyboard would be (Input-Plan.md I3). The GPU suites test the virtio keyboard.
                 VirtioKeyboard = gpu || hostmem != null,
@@ -233,6 +239,12 @@ namespace OsNet.SystemTest
                     RemoteClient remote = options.TryGetValue("remote", out string client) ? new RemoteClient(client, adminPort) : null;
                     string images = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[0])), "reload");
                     Reload.Run(machine, Clock.Seconds - started, remote, images, failures, only: options["reload"] is "a6" or "a7" or "a8" or "a10" ? options["reload"] : null);
+                }
+                else if (options.ContainsKey("mirror"))
+                {
+                    if (skipped == null)
+                        Mirror.Run(machine, mirrorPort, options.GetValueOrDefault("fonts", Path.Combine(Paths.Root, "build", "data-disk", "apps", "fonts")), captures,
+                                   views: options["mirror"] == "views", failures);
                 }
                 else
                     RunSteps(plan, options, smp, Mebibytes(hostmem), failures, results);
