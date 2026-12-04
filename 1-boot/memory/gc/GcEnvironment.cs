@@ -627,8 +627,31 @@ namespace OsNet.Kernel.Runtime
                 Phase((int)GcPhase.RootsEnd);
         }
 
+        /// <summary>
+        /// <c>unload-trace</c>: an object whose conservative roots are looked for; the last stack or thread word found pointing
+        /// at it (or up to 64 bytes into it), and the thread whose it is.
+        /// </summary>
+        internal static ulong TraceReferent;
+        internal static ulong TraceHitWord;
+        internal static ulong TraceHitThread;
+        internal static Threading.ThreadRole TraceHitRole;
+        private static ulong s_scanThreadId;
+        private static Threading.ThreadRole s_scanThreadRole;
+
+        private static void TraceWord(ulong* word)
+        {
+            if (*word - TraceReferent < 64)
+            {
+                TraceHitWord = (ulong)word;
+                TraceHitThread = s_scanThreadId;
+                TraceHitRole = s_scanThreadRole;
+            }
+        }
+
         private static void ScanFromHere(ulong stackPointer)
         {
+            s_scanThreadId = Scheduler.Current->Id;
+            s_scanThreadRole = Scheduler.Current->Role;
             UnloadingHooks.Scanning(Scheduler.Current);
             ScanRange(stackPointer, Scheduler.Current->StackTop);
         }
@@ -636,6 +659,8 @@ namespace OsNet.Kernel.Runtime
         private static void ScanThread(ThreadControlBlock* thread)
         {
             s_scannedThreads++;
+            s_scanThreadId = thread->Id;
+            s_scanThreadRole = thread->Role;
             ReportConservative((ulong*)&thread->Argument);
             ReportConservative((ulong*)&thread->ThreadStaticStorage);
             if (thread->ThreadPointer != 0)
@@ -664,7 +689,11 @@ namespace OsNet.Kernel.Runtime
             for (ulong* word = (ulong*)low; word < (ulong*)high; word++)
             {
                 if (GcHeap.Contains((void*)*word))
+                {
+                    if (TraceReferent != 0)
+                        TraceWord(word);
                     PromoteConservative(word);
+                }
                 else if (candidates)
                     UnloadingHooks.NoteCodeWord(*word, &ReportPrecise);
             }
@@ -686,7 +715,11 @@ namespace OsNet.Kernel.Runtime
         private static void ReportConservative(ulong* word)
         {
             if (s_promotion && GcHeap.Contains((void*)*word))
+            {
+                if (TraceReferent != 0)
+                    TraceWord(word);
                 PromoteConservative(word);
+            }
         }
 
         /// <summary>A slot holding an object reference or null; the GC updates it if the object moves.</summary>

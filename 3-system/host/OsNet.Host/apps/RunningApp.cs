@@ -55,6 +55,9 @@ namespace OsNet.Host.Apps
         public string Name => _descriptor.Name;
         public string CommandLine { get; }
         public string BaseDirectory => _descriptor.BaseDirectory;
+
+        /// <summary>Whether the app's <c>deps.json</c> lists Blazor Native's components: its unload empties Blazor's shared caches of it.</summary>
+        public bool UsesBlazor => _descriptor.Assemblies.ContainsKey("BlazorNative.Components");
         public long StartedAt { get; }
         public CancellationToken Stopping => Volatile.Read(ref _stopping)?.Token ?? new CancellationToken(canceled: true);
         public Task<int> Completion => _completion.Task;

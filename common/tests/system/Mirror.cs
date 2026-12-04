@@ -55,8 +55,7 @@ namespace OsNet.SystemTest
         [GeneratedRegex(@"desktop: (\d+) frames in")]
         private static partial Regex FramesLine();
 
-        /// <param name="views">Whether Calculator is opened and used as a view: off until views run in the guest (DT3), whose
-        /// failing view panicked the guest in this tier on 2026-12-04 (Tech-Debt S145).</param>
+        /// <param name="views">Whether Calculator is opened and used as a view (DT3): on unless the tier says otherwise.</param>
         public static void Run(Machine machine, int mirrorPort, string fonts, string captures, bool views, List<string> failures)
         {
             string browser = ChromiumPage.Find();
@@ -120,8 +119,6 @@ namespace OsNet.SystemTest
                     "document.querySelectorAll('.tab')[1].querySelector('.title').textContent === 'Calculator'");
                 steps.Calculator();
             }
-            else
-                Console.WriteLine("system-test: mirror: OWED: Calculator opened and used from the viewer (--mirror=views), once views run in the guest (Desktop-Plan DT3, Tech-Debt S145)");
             steps.Check("the sidebar collapsed", () => steps.Click("aside .toggle"), "desktop: sidebar collapsed",
                 "document.querySelector('aside.rail .readouts .remote')?.textContent === '1 viewer'");
             steps.Check("the sidebar expanded", () => steps.Click("aside .toggle"), "desktop: sidebar expanded",
@@ -232,8 +229,7 @@ namespace OsNet.SystemTest
                 }
                 if (viewer.Evaluate($"!!{Ended}")?.GetValue<bool>() == true)
                 {
-                    Console.WriteLine("system-test: mirror: OWED: Calculator's view ends in the guest (views are DT3's), so computing in it is not checked");
-                    Check("Calculator's notice", null, "desktop: view calculator in tab 2 ended", $"!!{Ended}");
+                    failures.Add("Calculator: its view ended in the guest; the viewer shows its notice");
                     return;
                 }
                 foreach (string key in new[] { "7", "*", "6", "=" })

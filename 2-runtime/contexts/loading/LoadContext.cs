@@ -26,8 +26,10 @@ namespace OsNet.Kernel.Execution
     /// then what the host provided for all apps), then its own images (provided, or the ramdisk's <c>/apps</c>), then the
     /// host (<see cref="AssemblyRequests"/>). Shared names therefore always bind shared, and no app sees another's private
     /// assemblies.</para>
-    /// <para>A private assembly name is loaded by one live context at a time: reflection maps metadata to types by assembly
-    /// name (<see cref="FindLoadedModule"/>).</para>
+    /// <para>A private assembly name is loaded by one live app context at a time: reflection maps metadata to types by
+    /// assembly name (<see cref="FindLoadedModule"/>). A context an app made (<see cref="Parent"/>, its
+    /// <c>AssemblyLoadContext</c>) may load a name others hold; reflection then picks among the holders by the flow's
+    /// contextual reflection context and the calling code (Desktop-Plan.md DT3).</para>
     /// <para>An isolated universe (<see cref="Isolation"/>) has one context, its root: collectible like an app's, it loads the
     /// framework from <c>/system</c> as the shared context does (never the host's own assemblies) and everything provided to
     /// it, whatever names other universes hold.</para>
@@ -45,6 +47,12 @@ namespace OsNet.Kernel.Execution
         public readonly int Id;
         public readonly string Name;
         private volatile LoadContextState _state;
+
+        /// <summary>The app context whose code made this one (an <c>AssemblyLoadContext</c> of its own), if any.</summary>
+        public LoadContext Parent { get; private set; }
+
+        /// <summary>Made by app code (<see cref="CreateNested"/>), not by the host for an app.</summary>
+        public bool AppMade { get; private set; }
 
         /// <summary>An exception nothing handled ended one of the context's threads: its app exits with 255.</summary>
         public volatile bool Crashed;
@@ -79,6 +87,18 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>A new collectible context in the trusted universe.</summary>
         public static LoadContext Create(string name) => Register(ExecutionEngine.Context, name, root: false);
+
+        /// <summary>
+        /// A new collectible context made by app code in <paramref name="parent"/> (an <c>AssemblyLoadContext</c>): it resolves
+        /// as an app's, then falls back to its parent's assemblies, and unloads with it.
+        /// </summary>
+        public static LoadContext CreateNested(string name, LoadContext parent)
+        {
+            LoadContext context = Register(ExecutionEngine.Context, name, root: false);
+            context.Parent = parent;
+            context.AppMade = true;
+            return context;
+        }
 
         /// <summary>The root context of the new isolated universe <paramref name="typeSystem"/>, collectible like an app's.</summary>
         public static LoadContext CreateIsolatedRoot(AppTypeSystemContext typeSystem, string name) => Register(typeSystem, name, root: true);
@@ -235,11 +255,17 @@ namespace OsNet.Kernel.Execution
             return file != null && BootModules.IsUnder(file, "/system/") && !IsHostOnly(simpleName);
         }
 
+        /// <summary>Whether <paramref name="simpleName"/> binds here without asking anyone: loaded or provided here, or shared.</summary>
+        public bool HasOwnOrShared(string simpleName) => Has(simpleName) || IsCollectible && !IsUniverseRoot && _typeSystem.Shared.Has(simpleName);
+
+        /// <summary>The assembly <paramref name="simpleName"/> as this context sees it without asking the host; null if it cannot.</summary>
+        public EcmaModule LoadWithoutHost(string simpleName) => TryLoad(simpleName, includeRamdiskApps: true);
+
         /// <summary>The assembly <paramref name="simpleName"/> as this context sees it, loaded on first use; null if nobody has it.</summary>
         public EcmaModule Load(string simpleName, bool throwIfNotFound)
         {
             EcmaModule module = TryLoad(simpleName, includeRamdiskApps: true);
-            if (module == null && AssemblyRequests.Ask(this, simpleName))
+            if (module == null && AssemblyRequests.Ask(Parent ?? this, simpleName))
                 module = TryLoad(simpleName, includeRamdiskApps: true);
             if (module == null && throwIfNotFound)
                 ThrowHelper.ThrowFileNotFoundException(ExceptionStringID.FileLoadErrorGeneric, simpleName);
@@ -261,8 +287,10 @@ namespace OsNet.Kernel.Execution
                     return shared;
                 // Other contexts' locks are taken under this one only: two apps loading at once would otherwise each hold
                 // their own and wait for the other's.
+                EcmaModule own;
                 lock (s_privateLoadLock)
-                    return TryLoadLocked(simpleName, includeRamdiskApps);
+                    own = TryLoadLocked(simpleName, includeRamdiskApps);
+                return own ?? Parent?.TryLoad(simpleName, includeRamdiskApps);
             }
             return TryLoadLocked(simpleName, includeRamdiskApps);
         }
@@ -279,7 +307,7 @@ namespace OsNet.Kernel.Execution
                     if (_modules.TryGetValue(simpleName, out EcmaModule loaded))
                         return loaded;
                 }
-                LoadContext holder = FindHolder(simpleName, this);
+                LoadContext holder = AppMade ? null : FindHolder(simpleName, this);
                 if (holder != null && HasImage(simpleName, includeRamdiskApps))
                     throw new InvalidOperationException("assembly " + simpleName + " is in use by app " + holder.Name + " (" + holder.Id.ToString() + ")");
             }
@@ -340,7 +368,7 @@ namespace OsNet.Kernel.Execution
             lock (s_privateLoadLock)
             lock (_lock)
             {
-                if (_modules.ContainsKey(name) || _typeSystem.Shared.Has(name) || !IsUniverseRoot && FindHolder(name, this) != null)
+                if (_modules.ContainsKey(name) || _typeSystem.Shared.Has(name) || !IsUniverseRoot && !AppMade && FindHolder(name, this) != null)
                     throw new InvalidOperationException("an assembly named " + name + " is already loaded");
                 EcmaModule module = EcmaModule.Create(_typeSystem, reader, containingAssembly: null, customModuleResolver: this);
                 _modules.Add(name, module);
@@ -349,16 +377,19 @@ namespace OsNet.Kernel.Execution
             }
         }
 
-        /// <summary>Another live collectible context that has <paramref name="simpleName"/> loaded, or null.</summary>
+        /// <summary>Another live app context (not one an app made) that has <paramref name="simpleName"/> loaded, or null.</summary>
         private static LoadContext FindHolder(string simpleName, LoadContext except)
         {
             foreach (LoadContext context in Collectible())
             {
-                if (context != except && !context.IsIsolated && context._state == LoadContextState.Live && context.HasLoaded(simpleName))
+                if (context != except && !context.IsIsolated && !context.AppMade && context._state == LoadContextState.Live && context.HasLoaded(simpleName))
                     return context;
             }
             return null;
         }
+
+        /// <summary>Whether this context loaded <paramref name="simpleName"/> itself, whatever its state.</summary>
+        public bool HasLoadedModule(string simpleName) => HasLoaded(simpleName);
 
         private bool HasLoaded(string simpleName)
         {
@@ -368,33 +399,29 @@ namespace OsNet.Kernel.Execution
 
         /// <summary>
         /// The module named <paramref name="simpleName"/> reflection in <paramref name="universe"/> means. In the trusted
-        /// universe: a live app's, else the shared context's own (<c>/system</c>), else the calling app's (loaded now if it
-        /// can be: reflection's metadata covers assemblies no code has loaded yet, as <c>Type.GetType("T, Assembly")</c>
-        /// names them), else one stopped but not yet collected, else the shared context's (loaded now if it can be). In an
-        /// isolated one, its own.
+        /// universe: a live app's (of several, <see cref="Holder"/>'s choice), else the shared context's own (<c>/system</c>), else
+        /// the calling app's (loaded now if it can be: reflection's metadata covers assemblies no code has loaded yet, as
+        /// <c>Type.GetType("T, Assembly")</c> names them), else one stopped but not yet collected, else the shared
+        /// context's (loaded now if it can be). In an isolated one, its own.
         /// </summary>
-        public static EcmaModule FindLoadedModule(string simpleName, AppTypeSystemContext universe)
+        /// <param name="preferred">The flow's contextual reflection context (<c>AssemblyLoadContext.CurrentContextualReflectionContext</c>), 0 for none.</param>
+        public static EcmaModule FindLoadedModule(string simpleName, AppTypeSystemContext universe, int preferred = 0)
         {
             if (universe.IsIsolated)
                 return universe.Shared.Load(simpleName, throwIfNotFound: false);
             EcmaModule unloading = null;
-            foreach (LoadContext context in Collectible())
+            LoadContext holder = Holder(simpleName, preferred, ref unloading);
+            if (holder != null)
             {
-                if (context.IsIsolated)
-                    continue;
-                lock (context._lock)
+                lock (holder._lock)
                 {
-                    if (context._modules.TryGetValue(simpleName, out EcmaModule module))
-                    {
-                        if (context._state == LoadContextState.Live)
-                            return module;
-                        unloading ??= module;
-                    }
+                    if (holder._modules.TryGetValue(simpleName, out EcmaModule module))
+                        return module;
                 }
             }
             if (unloading == null && ExecutionEngine.Context.Shared.TryLoad(simpleName, includeRamdiskApps: false) is EcmaModule shared)
                 return shared;
-            LoadContext caller = OfCallingCode();
+            LoadContext caller = (preferred != 0 ? Find(preferred) : null) ?? OfCallingCode();
             if (caller != null && !caller.IsIsolated && caller._state == LoadContextState.Live)
             {
                 EcmaModule loaded = caller.Load(simpleName, throwIfNotFound: false);
@@ -402,6 +429,69 @@ namespace OsNet.Kernel.Execution
                     return loaded;
             }
             return unloading ?? ExecutionEngine.Context.Shared.Load(simpleName, throwIfNotFound: false);
+        }
+
+        /// <summary>
+        /// The id of the context whose <paramref name="simpleName"/> reflection means (<see cref="FindLoadedModule"/>) without
+        /// loading anything: a live holder's, else 0 (the shared context, or nobody).
+        /// </summary>
+        public static int ContextOfAssembly(string simpleName, int preferred)
+        {
+            EcmaModule unloading = null;
+            return Holder(simpleName, preferred, ref unloading)?.Id ?? 0;
+        }
+
+        /// <summary>
+        /// The live trusted collectible context reflection means by <paramref name="simpleName"/>: the only one that has it
+        /// loaded, or of several (an app's and the contexts it made) <paramref name="preferred"/>, else the calling code's,
+        /// else the oldest (the app's own); null if none. The first stopped one's module in <paramref name="unloading"/>.
+        /// Allocates nothing: reflection asks it inside measurements that must not allocate.
+        /// </summary>
+        private static LoadContext Holder(string simpleName, int preferred, ref EcmaModule unloading)
+        {
+            LoadContext first = null, chosen = null;
+            bool several = false;
+            for (int i = 1; i < RegistryCount; i++)
+            {
+                LoadContext context = RegistryAt(i);
+                if (context == null || context._state == LoadContextState.Collected || context.IsIsolated)
+                    continue;
+                lock (context._lock)
+                {
+                    if (!context._modules.TryGetValue(simpleName, out EcmaModule module))
+                        continue;
+                    if (context._state != LoadContextState.Live)
+                    {
+                        unloading ??= module;
+                        continue;
+                    }
+                }
+                if (first == null)
+                    first = context;
+                else
+                    several = true;
+                if (context.Id == preferred)
+                    chosen = context;
+            }
+            if (!several || chosen != null)
+                return chosen ?? first;
+            LoadContext caller = OfCallingCode();
+            return caller != null && caller._state == LoadContextState.Live && caller.HasLoaded(simpleName) ? caller : first;
+        }
+
+        private static int RegistryCount
+        {
+            get
+            {
+                lock (s_registryLock)
+                    return s_contexts.Count;
+            }
+        }
+
+        private static LoadContext RegistryAt(int index)
+        {
+            lock (s_registryLock)
+                return index < s_contexts.Count ? s_contexts[index] : null;
         }
 
         /// <summary>The modules loaded into this context.</summary>
@@ -427,6 +517,11 @@ namespace OsNet.Kernel.Execution
                 return;
             _state = LoadContextState.Unloading;
             ContextCollector.Unloading(this);
+            foreach (LoadContext child in Collectible())
+            {
+                if (child.Parent == this)
+                    child.RequestUnload();
+            }
         }
 
         /// <summary>

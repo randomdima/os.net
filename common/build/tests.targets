@@ -249,11 +249,11 @@
        forwarded to the guest's 8082. The system test's mirror mode (common/tests/system/Mirror.cs) compares the guest's
        VNC frame with the viewer's after each step, closes a viewer that sends a malformed message, reads the remote
        widget's count, and counts the desktop's frames with the mirror off and on with no viewer. Frames that disagree are
-       kept in build/mirror. MirrorViews=true also opens Calculator from the viewer and computes in its view: off until
-       views run in the guest (Desktop-Plan.md DT3, Tech-Debt S145). -->
+       kept in build/mirror. It also opens Calculator from the viewer and computes in its view
+       (Desktop-Plan.md DT3); MirrorViews=false leaves that out. -->
   <PropertyGroup>
-    <_MirrorMode>--mirror</_MirrorMode>
-    <_MirrorMode Condition="'$(MirrorViews)' == 'true'">--mirror=views</_MirrorMode>
+    <_MirrorMode>--mirror=views</_MirrorMode>
+    <_MirrorMode Condition="'$(MirrorViews)' == 'false'">--mirror</_MirrorMode>
   </PropertyGroup>
   <Target Name="MirrorTest">
     <Exec Command="$(GpuHarnessRunner) preflight" IgnoreExitCode="true" StandardOutputImportance="high">

@@ -405,7 +405,7 @@ namespace OsNet.Kernel.Execution
             "SystemNative_CreateThread" => (delegate*<nint, delegate* unmanaged<nint, nint>, nint, bool>)&AppThreads.CreateIsolated,
             "RhGetThreadEntryPointAddress" => (delegate*<void*>)&AppThreads.EntryPointAddressIsolated,
             "RhSetThreadExitCallback" => (delegate*<delegate* unmanaged<void>, void>)&AppThreads.SetExitCallbackIsolated,
-            "OsNetApps_TypeForMetadata" => (delegate*<int, Runtime.MethodTable*>)&AppTypeLoader.TypeForMetadataIsolated,
+            "OsNetApps_TypeForMetadata" => (delegate*<int, int, Runtime.MethodTable*>)&AppTypeLoader.TypeForMetadataIsolated,
             "OsNetApps_SyncModules" => (delegate*<void>)&AppResources.SyncModulesIsolated,
             "SystemNative_Abort" => (delegate*<void>)&Abort,
             "OsNetApps_FailFast" => (delegate*<char*, int, void>)&FailFast,

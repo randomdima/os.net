@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A view whose startup throws (Desktop-Plan.md DT3, DT8): opened from the desktop's home screen, its tab shows the
+       view's notice and the desktop goes on. A test fixture with a manifest, so it is a tile. -->
+  <PropertyGroup>
+    <AssemblyName>faultyview</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>DiskApp</OsNetImage>
+    <OsNetAppTitle>Faulty view</OsNetAppTitle>
+    <OsNetAppView>true</OsNetAppView>
+  </PropertyGroup>
+</Project>

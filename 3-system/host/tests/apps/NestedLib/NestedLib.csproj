@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- nested's private library, of which it loads a second copy into an AssemblyLoadContext of its own (host.app_load_contexts). -->
+  <PropertyGroup>
+    <AssemblyName>nestedlib</AssemblyName>
+    <UseOsNetApi>true</UseOsNetApi>
+    <OsNetImage>DiskLib</OsNetImage>
+  </PropertyGroup>
+</Project>

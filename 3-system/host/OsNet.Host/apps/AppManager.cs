@@ -356,7 +356,7 @@ namespace OsNet.Host.Apps
             if (!app.Isolated)
             {
                 Nucleus.UnloadContext(app.Id);         // an isolated universe asks for it once its last thread ended
-                ClearSharedCaches();
+                ClearSharedCaches(app);
             }
             app.MarkUnloading();
             const int ImmediateAttempts = 3;
@@ -389,9 +389,10 @@ namespace OsNet.Host.Apps
         /// <summary>
         /// What the shared context's libraries cache about types they were handed: System.Text.Json's default options keep
         /// the metadata of each type an app serialized, which would keep the app's context loaded (Tech-Debt R41). Emptied
-        /// whenever a trusted app unloads; the next serialization rebuilds what it needs.
+        /// whenever a trusted app unloads; the next serialization rebuilds what it needs. And Blazor's, which keep a Blazor
+        /// app's component types and reflection (<see cref="OsNet.Runtime.SharedCaches"/>, Desktop-Plan.md DT3).
         /// </summary>
-        private void ClearSharedCaches()
+        private void ClearSharedCaches(RunningApp app)
         {
             try
             {
@@ -400,6 +401,19 @@ namespace OsNet.Host.Apps
             catch (Exception e)
             {
                 _logger.LogWarning("Cannot clear System.Text.Json's caches: {Message}", e.Message);
+            }
+            if (!app.UsesBlazor)
+                return;
+            try
+            {
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                int removed = OsNet.Runtime.SharedCaches.ForgetBlazor(app.Id);
+                _logger.LogInformation("App {Name} ({Id}): {Count} entries of Blazor's caches forgotten in {Milliseconds:F0} ms", app.Name, app.Id, removed,
+                    System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
+            catch (Exception e)
+            {
+                _logger.LogWarning("Cannot clear Blazor's caches of {Name}: {Message}", app.Name, e.Message);
             }
         }
 

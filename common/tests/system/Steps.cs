@@ -204,6 +204,14 @@ namespace OsNet.SystemTest
                                    "desktop: started triangle as ", "screen: handed from desktop (", "screen: back to desktop (", "screen: desktop (",
                                    ") loses the screen", "desktop exited with "],
                 P, B("first frame presented"), DriveDesktop),
+            // Desktop-Plan.md DT3: apps as views, each guest in a load context of its own inside the desktop's app. Calculator opened
+            // from home and used by clicks and keys, its display read through VNC, its tab closed and its context unloaded; a
+            // view that throws in its startup replaced by its notice, the desktop untouched, its context unloaded too.
+            new("run desktop 60", ["desktop: tab 1 opened (home)", "desktop: view calculator opened in tab 1", "calculator: a view at ",
+                                   "os.net: unloaded view calculator (", "desktop: view faultyview opened in tab ",
+                                   "view faultyview: its app failed: System.InvalidOperationException: faultyview throws in its startup, on purpose",
+                                   "desktop: view faultyview in tab ", "os.net: unloaded view faultyview (", "desktop exited with "],
+                P, B("first frame presented"), DriveCalculatorView),
             // Components-Plan.md U4.4: the settings panel as a Razor component, by the same keys and to the same pixels.
             new("run razorsettings 6", ["razorsettings: first render ", "on the screen", "razorsettings: theme dark",
                                         "razorsettings: saved Ann, 18 px, dark, notifications on", "razorsettings exited with 0"],

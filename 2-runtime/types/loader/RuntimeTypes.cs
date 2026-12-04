@@ -225,7 +225,10 @@ namespace OsNet.Kernel.Execution
             uint flags = EETypeBuilderHelpers.ComputeFlags(type) | (uint)EETypeFlags.IsDynamicTypeFlag;
             // The GC asks ContextCollector about the objects of collectible types: delegates always (their code may be
             // an unloading app's), an unloading context's types (built while the engine works for it).
-            if (type.IsDelegate || owner.State == LoadContextState.Unloading)
+            // And reflection's objects, which name types by raw handle: a Type keeps its type's context, as in CoreCLR (a
+            // Type or MethodInfo cached in a shared library's dictionary is the usual holder).
+            bool reflectionType = ContextCollector.HoldsTypeHandles(type);
+            if (type.IsDelegate || reflectionType || owner.State == LoadContextState.Unloading)
                 flags |= ContextCollector.CollectibleFlag;
             if (hasDispatchMap)
                 flags |= (uint)EETypeFlags.HasDispatchMap;
@@ -267,6 +270,16 @@ namespace OsNet.Kernel.Execution
             }
             *cursor++ = null;                                           // dynamic template type
             *cursor++ = null;                                           // dynamic type flags
+            if (reflectionType)
+            {
+                ContextCollector.RegisterHandleHolder((MethodTable*)mt);
+                if (type is MetadataType { Name: var typeName } runtimeType && typeName.StringEquals("RuntimeType") && owner == ExecutionEngine.Context.Shared
+                    && runtimeType.GetField("_pUnderlyingEEType"u8) is { } handleField)
+                {
+                    s_runtimeTypeHandleOffset = handleField.Offset.AsInt;
+                    s_runtimeType = (MethodTable*)mt;
+                }
+            }
             return (MethodTable*)mt;
         }
 
@@ -491,11 +504,51 @@ namespace OsNet.Kernel.Execution
         /// </summary>
         public static bool HasTypeObject(nint methodTable)
         {
+            void** writableData = WritableData(methodTable);
+            return writableData != null && *writableData != null;
+        }
+
+        private static void** WritableData(nint methodTable)
+        {
             var mt = (byte*)methodTable;
             int slots = *(ushort*)(mt + 16);
             int interfaces = *(ushort*)(mt + 18);
-            void** writableData = *(void***)(mt + HeaderBytes + (slots + interfaces) * sizeof(void*) + sizeof(void*));
-            return writableData != null && *writableData != null;
+            return *(void***)(mt + HeaderBytes + (slots + interfaces) * sizeof(void*) + sizeof(void*));
+        }
+
+        /// <summary>The trusted universe's <c>System.RuntimeType</c> and the offset of its <c>_pUnderlyingEEType</c>.</summary>
+        private static MethodTable* s_runtimeType;
+        private static int s_runtimeTypeHandleOffset;
+        private static readonly System.Threading.Lock s_typeObjectLock = new System.Threading.Lock();
+
+        /// <summary>
+        /// OsNetApps_CollectibleTypeObject: the <c>System.Type</c> of a MethodTable in a collectible context, made the first
+        /// time on the GC heap (pinned, as CoreLib caches it in the MethodTable's writable data) and rooted by the context's
+        /// keeper, instead of on CoreLib's frozen heap: a frozen Type keeps nothing alive, and a Type held after its
+        /// context was reclaimed named freed memory. A GC-heap Type keeps its context as any reference to it does in CoreCLR
+        /// (ContextCollector's handle holders). Null for a MethodTable that is not a collectible context's.
+        /// </summary>
+        public static void* CollectibleTypeObject(MethodTable* methodTable)
+        {
+            if (s_runtimeType == null || TypeHeap.OwnerOf((nint)methodTable) is var owner && owner == 0
+                || LoadContext.Find(owner) is not { IsCollectible: true, IsIsolated: false } context)
+                return null;
+            void** writableData = WritableData((nint)methodTable);
+            if (writableData == null)
+                return null;
+            lock (s_typeObjectLock)
+            {
+                if (*writableData != null)
+                    return *writableData;
+                void* type = Runtime.GcHeap.AllocatePinned(s_runtimeType);
+                // Runtime bookkeeping, not the app's allocation: CoreLib's frozen Types were never counted, and an
+                // allocation-free measurement whose window makes a Type's first use would count it (vkcompute bench).
+                Threading.Scheduler.Current->AllocContext.BytesUoh -= s_runtimeType->BaseSize;
+                *(MethodTable**)((byte*)type + s_runtimeTypeHandleOffset) = methodTable;
+                context.AddStaticRoot(type);
+                System.Threading.Interlocked.Exchange(ref *(nint*)writableData, (nint)type);
+                return type;
+            }
         }
 
         /// <summary>Every class, struct or interface with a MethodTable so far, other than open generic definitions.</summary>

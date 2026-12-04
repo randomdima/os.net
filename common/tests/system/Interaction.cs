@@ -404,6 +404,158 @@ namespace OsNet.SystemTest
             }
         }
 
+        /// <summary>
+        /// Desktop-Plan.md DT3, DT4 on the desktop at 100 %: apps opened from home as views, used by the tablet and keys, read
+        /// back through VNC and the log (each guest's lines), closed and unloaded.
+        /// </summary>
+        public static List<string> DriveCalculatorView(Machine machine) => DriveViews(machine, calculatorAndFault: true, shellsAndDemo: false);
+
+        public static List<string> DriveShellAndDemoViews(Machine machine) => DriveViews(machine, calculatorAndFault: false, shellsAndDemo: true);
+
+        private static List<string> DriveViews(Machine machine, bool calculatorAndFault, bool shellsAndDemo)
+        {
+            (int, int, int) surface = (0x1E, 0x29, 0x3B);
+            (int X, int Y) sidebar = (150, 780);
+            (int X, int Y) calculator = (334, 183), faulty = (606, 183), shell = (1150, 183), uidemo = (1014, 298);
+            var failures = new List<string>();
+            int from = machine.Transcript.Length;
+
+            void Keys(params string[] names)
+            {
+                foreach (string name in names)
+                {
+                    Tap(machine, name);
+                    Sleep(0.1);
+                }
+                Sleep(0.4);
+            }
+
+            void TypeText(string text)
+            {
+                foreach (char c in text)
+                    Keys(c == ' ' ? "spc" : c.ToString());
+            }
+
+            // The line in the guest's log since the step's start, within the step's time; false (and a failure) if not.
+            bool Logged(string line)
+            {
+                if (machine.ReadUntil(Encoding.ASCII.GetBytes(line), giveUpAt: Machine.Prompt, start: from) != null)
+                    return true;
+                failures.Add($"views: no {Text.Quote(line)}");
+                return false;
+            }
+
+            void Click((int X, int Y) at)
+            {
+                ClickAt(machine, at.X, at.Y);
+                Sleep(0.4);
+            }
+
+            // Calculator's display (its frame centred in the tab beside the sidebar), as VNC reads it.
+            byte[] Display()
+            {
+                Image screen = Vnc.Framebuffer(machine);
+                var region = new List<byte>();
+                for (int y = 270; y < 316; y++)
+                    region.AddRange(screen.Pixels.AsSpan((y * screen.Width + 630) * 3, 250 * 3).ToArray());
+                return [.. region];
+            }
+
+            try
+            {
+                Sleep(1);
+                if (calculatorAndFault)
+                {
+                    // Calculator: 7 × 6 = by clicks, then 6 * 7 by keys; both show the same display, unlike the 0 it started with.
+                    Click(calculator);
+                    if (!Logged("calculator: a view at "))
+                        return failures;
+                    Sleep(3);
+                    byte[] zero = Display();
+                    foreach ((int X, int Y) key in new[] { (651, 405), (860, 355), (790, 460), (860, 520) })
+                        Click(key);
+                    Sleep(1);
+                    byte[] byClicks = Display();
+                    Keys("esc", "6");
+                    Press(machine, "shift", "8");
+                    Keys("7", "ret");
+                    Sleep(1);
+                    byte[] byKeys = Display();
+                    Console.WriteLine($"system-test: views: Calculator's display {(byClicks.AsSpan().SequenceEqual(zero) ? "unchanged" : "changed")} by 7 × 6 =, "
+                        + $"{(byKeys.AsSpan().SequenceEqual(byClicks) ? "the same" : "different")} after 6 * 7 by keys");
+                    if (byClicks.AsSpan().SequenceEqual(zero))
+                        failures.Add("views: Calculator's display did not change after 7 × 6 = by clicks");
+                    if (!byKeys.AsSpan().SequenceEqual(byClicks))
+                        failures.Add("views: Calculator's display after 6 * 7 by keys is not what 7 × 6 = by clicks showed");
+                    Press(machine, "ctrl", "w");
+                    Logged("os.net: unloaded view calculator (");
+                    Sleep(1.5);
+
+                    // A view whose startup throws: its notice in the tab, the sidebar as it was.
+                    Click(faulty);
+                    Logged("desktop: view faultyview in tab ");
+                    Sleep(1);
+                    (int, int, int) got = Screen.At(Vnc.Framebuffer(machine), sidebar.X, sidebar.Y);
+                    if (Screen.MaxDifference(got, surface) > 2)
+                        failures.Add($"views: the sidebar at ({sidebar.X}, {sidebar.Y}) is {got} beside the faulty view's notice, not {surface}");
+                    Press(machine, "ctrl", "w");
+                    Logged("os.net: unloaded view faultyview (");
+                    Sleep(1.5);                                         // the home tab in its place, drawn
+                }
+                if (shellsAndDemo)
+                {
+                    // Two Shell tabs, a session each.
+                    Click(shell);
+                    if (!Logged("shell: os.net shell."))
+                        return failures;
+                    Sleep(1);
+                    TypeText("run hello");
+                    Keys("ret");
+                    Logged("shell: Hello from IL on os.net!");
+                    Press(machine, "ctrl", "t");
+                    Sleep(1);
+                    Click(shell);
+                    if (!Logged("shell-2: os.net shell."))
+                        return failures;
+                    Sleep(1);
+                    TypeText("echo second");
+                    Keys("ret");
+                    Logged("shell-2: second");
+
+                    // UI demo in a third tab: its own tabs walked by keys, as run alone.
+                    Press(machine, "ctrl", "t");
+                    Sleep(1);
+                    Click(uidemo);
+                    if (!Logged("uidemo: a view at "))
+                        return failures;
+                    Sleep(3);
+                    Click((760, 200));
+                    Keys("tab", "right", "right", "home");
+                    Logged("uidemo: tab Form");
+                    Press(machine, "ctrl", "1");
+                    Press(machine, "ctrl", "3");
+                }
+
+                machine.InputEvents(Key("ctrl", true), Key("alt", true), Key("backspace", true));
+                machine.InputEvents(Key("backspace", false), Key("alt", false), Key("ctrl", false));
+                if (shellsAndDemo)
+                {
+                    // The views close as the desktop ends; their contexts unload (after the desktop's prompt, so read here).
+                    foreach (string view in new[] { "shell", "shell-2", "uidemo" })
+                    {
+                        if (machine.ReadUntil(Encoding.ASCII.GetBytes($"os.net: unloaded view {view} ("), start: from) == null)
+                            failures.Add($"views: no 'os.net: unloaded view {view} ('");
+                    }
+                }
+                Sleep(2);
+                return failures;
+            }
+            catch (Exception e) when (Channels.Failed(e))
+            {
+                return [.. failures, $"views: {e.Message}"];
+            }
+        }
+
         /// <summary>Before a step: <paramref name="marker"/> in the console after <paramref name="since"/> (a background app's readiness).</summary>
         public static Hook WaitFor(string marker, string since) => machine =>
         {

@@ -166,6 +166,81 @@ namespace OsNet.Kernel.Execution
             }
         }
 
+        // ---- contexts app code makes (System.Runtime.Loader.AssemblyLoadContext; Desktop-Plan.md DT3) ----
+
+        /// <summary>
+        /// OsNetApps_CreateContext: a collectible context made by app code in app context <paramref name="parent"/> (else
+        /// the calling code's); its id, or -1.
+        /// </summary>
+        public static int CreateAppContext(char* name, int length, int parent)
+        {
+            try
+            {
+                LoadContext owner = LoadContext.Find(parent) is { IsCollectible: true, IsIsolated: false } found ? found : LoadContext.OfCallingCode();
+                return LoadContext.CreateNested(new string(name, 0, length), owner).Id;
+            }
+            catch (Exception e)
+            {
+                Diagnostics.Log.WriteLine("os.net: cannot make a load context: " + e.Message);
+                return -1;
+            }
+        }
+
+        /// <summary>The live context app code made with <paramref name="id"/>, or null.</summary>
+        private static LoadContext AppMade(int id) => LoadContext.Find(id) is { AppMade: true, State: LoadContextState.Live } context ? context : null;
+
+        /// <summary>OsNetApps_ProvideContextImage: makes an assembly loadable in an app-made context; 1 if taken.</summary>
+        public static int ProvideAppImage(int id, char* name, int nameLength, byte* image, int length)
+        {
+            try
+            {
+                return AppMade(id)?.Provide(new string(name, 0, nameLength), image, length) == true ? 1 : 0;
+            }
+            catch (Exception e)
+            {
+                Diagnostics.Log.WriteLine("os.net: cannot take an image: " + e.Message);
+                return 0;
+            }
+        }
+
+        /// <summary>OsNetApps_ContextHas: 1 if the name binds in the app-made context without anyone asked (its own, or shared).</summary>
+        public static int ContextHas(int id, char* name, int length) => AppMade(id)?.HasOwnOrShared(new string(name, 0, length)) == true ? 1 : 0;
+
+        /// <summary>
+        /// OsNetApps_LoadContextAssembly: loads the name as the app-made context sees it, asking the host if
+        /// <paramref name="ask"/> is not 0; the id of the context the module is in (0 shared), -1 if none has it, -2 on failure.
+        /// </summary>
+        public static int LoadAppAssembly(int id, char* name, int length, int ask)
+        {
+            LoadContext context = AppMade(id);
+            if (context == null)
+                return -2;
+            string simpleName = new string(name, 0, length);
+            try
+            {
+                EcmaModule module = ask != 0 ? context.Load(simpleName, throwIfNotFound: false) : context.LoadWithoutHost(simpleName);
+                return module == null ? -1 : LoadContext.OfModule(module).Id;
+            }
+            catch (Exception e)
+            {
+                Diagnostics.Log.WriteLine("os.net: cannot load " + simpleName + " into " + context.Name + ": " + e.Message);
+                return -2;
+            }
+        }
+
+        /// <summary>OsNetApps_ContextHasAssembly: 1 if the collectible context, live or unloading, has the name loaded itself.</summary>
+        public static int ContextHasAssembly(int id, char* name, int length)
+            => LoadContext.Find(id) is { IsCollectible: true } context && context.HasLoadedModule(new string(name, 0, length)) ? 1 : 0;
+
+        /// <summary>OsNetApps_UnloadContext: an app-made context is to be unloaded once nothing outside it references it.</summary>
+        public static void UnloadAppContext(int id) => AppMade(id)?.RequestUnload();
+
+        /// <summary>
+        /// OsNetApps_AssemblyContext: the context whose assembly <paramref name="name"/> reflection means, preferring
+        /// <paramref name="preferred"/> among several holders; 0 for the shared context or none.
+        /// </summary>
+        public static int AssemblyContext(char* name, int length, int preferred) => LoadContext.ContextOfAssembly(new string(name, 0, length), preferred);
+
         /// <summary>OsNetApps_MarkCrashed: an exception nothing handled ended a thread of context <paramref name="id"/>.</summary>
         public static void MarkCrashed(int id)
         {

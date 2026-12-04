@@ -112,6 +112,13 @@ namespace OsNet.Kernel.Execution
             gcSlot = statics.GCSlot;
         }
 
+        /// <summary>Whether <paramref name="type"/>'s statics exist and its class constructor, if any, has run: reading them changes nothing.</summary>
+        public static bool InUse(TypeDesc type)
+        {
+            lock (s_lock)
+                return s_types.TryGetValue(type, out TypeStatics statics) && statics.Initialized;
+        }
+
         /// <summary>Whether <paramref name="type"/>'s class constructor has run to completion; false while its statics are not allocated.</summary>
         public static bool HasCompleted(TypeDesc type)
         {

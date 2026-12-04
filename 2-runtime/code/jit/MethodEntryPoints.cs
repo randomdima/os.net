@@ -384,7 +384,9 @@ namespace OsNet.Kernel.Execution
             return stub;
         }
 
-        private static readonly Queue<Entry> s_tierUpQueue = new Queue<Entry>();
+        /// <remarks>Sized up front: its growth happens on whichever app thread queues a method, and counted against that
+        /// thread an allocation-free measurement's window (vkcompute bench's first loop did, once more methods existed).</remarks>
+        private static readonly Queue<Entry> s_tierUpQueue = new Queue<Entry>(1024);
         private static readonly Threading.KernelEvent s_tierUpRequested = new Threading.KernelEvent(autoReset: true);
         private static bool s_tierUpWorkerStarted;
 

@@ -538,11 +538,21 @@ namespace OsNet.Kernel.Execution
         /// <summary>OsNetApps_DefaultConstructor: what Activator calls to construct an instance (<see cref="AppReflection.DefaultConstructor"/>).</summary>
         public static void* DefaultConstructor(MethodTable* type) => AppReflection.DefaultConstructor(type);
 
-        /// <summary>OsNetApps_TypeForMetadata: the MethodTable for a type definition in reflection metadata, or null.</summary>
-        public static MethodTable* TypeForMetadata(int handle) => AppReflection.TypeForMetadata(ExecutionEngine.Context, (uint)handle);
+        /// <summary>
+        /// OsNetApps_TypeForMetadata: the MethodTable for a type definition in reflection metadata, or null; of several loaded
+        /// copies of its assembly, <paramref name="preferred"/>'s (the flow's contextual reflection context, 0 for none).
+        /// </summary>
+        public static MethodTable* TypeForMetadata(int handle, int preferred) => AppReflection.TypeForMetadata(ExecutionEngine.Context, (uint)handle, preferred);
+
+        /// <summary>OsNetApps_StaticsInUse: 1 if the type's statics exist and its class constructor ran (reading them by reflection changes nothing).</summary>
+        public static int StaticsInUse(MethodTable* methodTable)
+            => RuntimeTypes.TryTypeOf(methodTable) is { } type && Statics.InUse(type) ? 1 : 0;
+
+        /// <summary>OsNetApps_CollectibleTypeObject (<see cref="RuntimeTypes.CollectibleTypeObject"/>).</summary>
+        public static void* CollectibleTypeObject(MethodTable* methodTable) => RuntimeTypes.CollectibleTypeObject(methodTable);
 
         /// <summary>OsNetApps_TypeForMetadata as an isolated universe's code binds it.</summary>
-        public static MethodTable* TypeForMetadataIsolated(int handle) => AppReflection.TypeForMetadata(Universes.OfCurrentThread(), (uint)handle);
+        public static MethodTable* TypeForMetadataIsolated(int handle, int preferred) => AppReflection.TypeForMetadata(Universes.OfCurrentThread(), (uint)handle, 0);
 
         /// <summary>OsNetApps_MakeType: the array (kind 1: single-dimensional, 2: rank-dimensional), pointer (3) or byref (4) type of a component; null if it cannot exist.</summary>
         public static MethodTable* MakeType(MethodTable* component, int kind, int rank)

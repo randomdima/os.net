@@ -337,9 +337,10 @@ namespace OsNet.Kernel.Execution
         /// The MethodTable of the type definition with metadata handle <paramref name="handle"/>, built now if no code
         /// has needed it yet; null if the handle names no type. Reflection asks this for types it meets in metadata
         /// (custom attribute types, <c>Type.GetType</c>), which ILC would have compiled into the image. The metadata is the
-        /// same for every universe: the type is <paramref name="universe"/>'s.
+        /// same for every universe: the type is <paramref name="universe"/>'s, and of several loaded copies of its assembly
+        /// the one <see cref="LoadContext.FindLoadedModule"/> chooses for <paramref name="preferred"/>.
         /// </summary>
-        public static MethodTable* TypeForMetadata(AppTypeSystemContext universe, uint handle)
+        public static MethodTable* TypeForMetadata(AppTypeSystemContext universe, uint handle, int preferred = 0)
         {
             (string Assembly, int Row) location;
             lock (s_lock)
@@ -349,7 +350,7 @@ namespace OsNet.Kernel.Execution
                 if (!s_typesByHandle.TryGetValue(handle, out location))
                     return null;
             }
-            EcmaModule module = LoadContext.FindLoadedModule(location.Assembly, universe);
+            EcmaModule module = LoadContext.FindLoadedModule(location.Assembly, universe, preferred);
             if (module == null)
                 return null;
             lock (s_lock)

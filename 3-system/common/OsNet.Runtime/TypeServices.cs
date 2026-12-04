@@ -22,16 +22,46 @@ namespace OsNet.Runtime
         private static extern IntPtr MakeGenericType(IntPtr definition, IntPtr* arguments, int count);
 
         [DllImport("osnet", EntryPoint = "OsNetApps_TypeForMetadata")]
-        private static extern IntPtr TypeForMetadata(int handle);
+        private static extern IntPtr TypeForMetadata(int handle, int preferredContext);
 
-        /// <summary>The type with this reflection metadata handle, built if no code has needed it yet.</summary>
+        /// <summary>
+        /// The type with this reflection metadata handle, built if no code has needed it yet; of several loaded copies of its
+        /// assembly, the flow's contextual reflection context's (<see cref="LoadContexts"/>).
+        /// </summary>
         public static bool TryGetNamedTypeForMetadata(int handle, out RuntimeTypeHandle type)
-            => Result(TypeForMetadata(handle), out type);
+            => Result(TypeForMetadata(handle, LoadContexts.ContextualId), out type);
 
         /// <summary>
         /// Lists the resource modules of assemblies loaded or unloaded since in NativeAOT's module list; its
         /// <c>ModuleList.EnumerateModules()</c> calls this first.
         /// </summary>
+        [DllImport("osnet", EntryPoint = "OsNetApps_CollectibleTypeObject")]
+        private static extern IntPtr CollectibleTypeObjectOf(IntPtr methodTable);
+
+        /// <summary>
+        /// The <c>Type</c> of a collectible context's MethodTable, on the GC heap (the engine's; CoreLib's
+        /// <c>Type.GetTypeFromMethodTableSlow</c> asks first); null for any other, which CoreLib makes on its frozen heap.
+        /// </summary>
+        public static object CollectibleTypeObject(IntPtr methodTable)
+        {
+            IntPtr made = CollectibleTypeObjectOf(methodTable);
+            return made == IntPtr.Zero ? null : System.Runtime.CompilerServices.Unsafe.As<IntPtr, object>(ref made);
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> s_typeInfos = new System.Runtime.CompilerServices.ConditionalWeakTable<object, object>();
+
+        /// <summary>
+        /// What CoreLib's <c>RuntimeType(RuntimeTypeInfo)</c> calls (the engine's IL): the Type keeps its type info alive for
+        /// as long as it lives, without the strong handle that kept every such info, and the app types it names, for good.
+        /// </summary>
+        public static void KeepTypeInfo(object type, object typeInfo) => s_typeInfos.AddOrUpdate(type, typeInfo);
+
+        [DllImport("osnet", EntryPoint = "OsNetApps_TypeContext")]
+        private static extern int TypeContext(IntPtr methodTable);
+
+        /// <summary><c>Type.IsCollectible</c>: whether the MethodTable is an app's or a context's an app made, which unload (null: not).</summary>
+        public static bool IsCollectible(IntPtr methodTable) => methodTable != IntPtr.Zero && TypeContext(methodTable) != 0;
+
         [DllImport("osnet", EntryPoint = "OsNetApps_SyncModules")]
         public static extern void SyncModules();
 

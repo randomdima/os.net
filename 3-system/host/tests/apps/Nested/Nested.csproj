@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- An AssemblyLoadContext inside an app (Desktop-Plan.md DT3; host.app_load_contexts): a second copy of its private
+       library loaded by path, its statics apart, the host's contracts shared, reflection in it, and the unload. -->
+  <PropertyGroup>
+    <AssemblyName>nested</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OsNetImage>DiskApp</OsNetImage>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NestedLib/NestedLib.csproj" />
+  </ItemGroup>
+</Project>

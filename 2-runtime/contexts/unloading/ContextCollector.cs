@@ -117,6 +117,14 @@ namespace OsNet.Kernel.Execution
         private static int s_candidateCapacity = InitialCandidates;
         private static bool s_collectedAny;
         private static nint s_delegateType;
+
+        /// <summary>
+        /// The MethodTables of reflection's own types (<see cref="HoldsTypeHandles"/>), an open-addressed set of
+        /// <see cref="HandleHolderSlots"/>: their objects keep the contexts of the types they name by raw handle.
+        /// </summary>
+        private const int HandleHolderSlots = 4096;
+        private static nint* s_handleHolders;
+        private static int s_handleHolderCount;
         private static ThreadControlBlock* s_scanningThread;
         private static readonly KernelEvent s_reclaim = new KernelEvent(autoReset: true);
         private static bool s_reclaimerStarted;
@@ -132,6 +140,7 @@ namespace OsNet.Kernel.Execution
             s_candidates = (Candidate*)NativeHeap.AllocateZeroed((ulong)(InitialCandidates * sizeof(Candidate)));
             s_kept = (Candidate*)NativeHeap.AllocateZeroed((ulong)(MaxTraced * sizeof(Candidate)));
             s_strays = (Stray*)NativeHeap.AllocateZeroed((ulong)(MaxStrays * sizeof(Stray)));
+            s_holders = (ulong*)NativeHeap.AllocateZeroed((ulong)(2 * MaxStrays * sizeof(ulong)));
             s_collectedIds = (int*)NativeHeap.AllocateZeroed((ulong)(MaxTraced * sizeof(int)));
             if (s_check)
                 s_reclaimedIds = (byte*)NativeHeap.AllocateZeroed(MaxContextIds);
@@ -351,6 +360,8 @@ namespace OsNet.Kernel.Execution
                     return candidate->Keeper;
                 }
             }
+            if (IsHandleHolder(type))
+                return KeeperOfHandles(obj, (MethodTable*)type);
             if (!IsDelegate((MethodTable*)type))
                 return null;
             nint target = *(nint*)((byte*)obj + 24), thunk = *(nint*)((byte*)obj + 32);
@@ -392,17 +403,68 @@ namespace OsNet.Kernel.Execution
                     s_collectedIds[s_collectedIdCount++] = context.Id;
             }
             s_candidateCount = 0;
-            if (s_check && condemned == GcEnvironment.MaxGenerationNumber)
+            if ((s_check || s_referent != 0) && condemned == GcEnvironment.MaxGenerationNumber)
+            {
+                s_referrerCount = 0;
+                s_walked = 0;
                 GcEnvironment.WalkHeap();
+            }
+        }
+
+        /// <summary>
+        /// <c>unload-trace</c>: the object that kept a context at the last full collection, whose referrers the next one's heap
+        /// walk looks for, one link of the chain per collection (word by word, as conservatively as the stacks are scanned).
+        /// </summary>
+        private static ulong s_referent;
+        private const int MaxReferrers = 256;
+        /// <summary>Native, so that the walk does not find the referent in the trace's own arrays.</summary>
+        private static ulong* s_referrers;
+        private static nint* s_referrerTypes;
+        private static int s_referrerCount;
+        private static ulong s_walked;
+
+        private static void FindReferrer(void* obj)
+        {
+            var type = (Runtime.MethodTable*)(*(nint*)obj & ~(nint)7);
+            if (type == GcHeap.FreeType)
+                return;
+            ulong size = type->BaseSize;
+            if (type->HasComponentSize)
+                size += (ulong)type->ComponentSize * *(uint*)((byte*)obj + 8);
+            s_walked++;
+            for (ulong offset = 8; offset + 8 <= size; offset += 8)
+            {
+                ulong word = *(ulong*)((byte*)obj + offset);
+                for (int f = 0; f < s_frontierCount; f++)
+                {
+                    if (s_frontier[f] != word || word == (ulong)obj)
+                        continue;
+                    if (s_referrerCount < MaxReferrers)
+                    {
+                        s_referrers[s_referrerCount] = (ulong)obj;
+                        s_referrerTypes[s_referrerCount] = (nint)type;
+                        s_referredTo[s_referrerCount++] = word;
+                    }
+                    s_frontierHit[f] = 1;
+                    return;
+                }
+            }
         }
 
         /// <summary>An object of the heap walk <c>unload-check</c> asked for: noted when its type is a just-collected context's.</summary>
         public static void HeapObject(void* obj)
         {
+            if (s_referent != 0)
+                FindReferrer(obj);
+            if (!s_check)
+                return;
             nint type = *(nint*)obj & ~(nint)7;
             int owner = TypeHeap.OwnerOf(type);
             if (owner == 0)
+            {
+                HoldsCollectedTypeMemory(obj);
                 return;
+            }
             if ((uint)owner < MaxContextIds && s_reclaimedIds[owner] != 0)
             {
                 if (s_strayCount < MaxStrays)
@@ -420,6 +482,40 @@ namespace OsNet.Kernel.Execution
                 return;
             }
         }
+
+        /// <summary>A shared object holding an address in a just-collected context's type memory as a word (a raw type handle, as reflection's objects keep).</summary>
+        private static void HoldsCollectedTypeMemory(void* obj)
+        {
+            if (s_collectedIdCount == 0)
+                return;
+            var type = (MethodTable*)(*(nint*)obj & ~(nint)7);
+            if (type == GcHeap.FreeType || RuntimeTypes.TryTypeOf(type) == null)
+                return;                                                 // free space's stale words; the nucleus's own objects
+            ulong size = type->BaseSize;
+            if (type->HasComponentSize)
+                size += (ulong)type->ComponentSize * *(uint*)((byte*)obj + 8);
+            for (ulong offset = 8; offset + 8 <= size; offset += 8)
+            {
+                int held = TypeHeap.OwnerOf(*(nint*)((byte*)obj + offset));
+                if (held == 0)
+                    continue;
+                for (int i = 0; i < s_collectedIdCount; i++)
+                {
+                    if (s_collectedIds[i] != held)
+                        continue;
+                    if (s_holderCount < MaxStrays)
+                    {
+                        s_holders[2 * s_holderCount] = (ulong)obj;
+                        s_holders[2 * s_holderCount + 1] = *(ulong*)((byte*)obj + offset);
+                        s_holderCount++;
+                    }
+                    return;
+                }
+            }
+        }
+
+        private static ulong* s_holders;
+        private static int s_holderCount;
 
         /// <summary>The world runs again: wakes the reclaimer if a context went, or the trace has something to say.</summary>
         public static void AfterCollection()
@@ -463,6 +559,87 @@ namespace OsNet.Kernel.Execution
             return false;
         }
 
+        /// <summary>
+        /// Whether objects of <paramref name="type"/> may name types by raw handle (a MethodTable pointer, which the GC does
+        /// not follow): <c>System.RuntimeType</c>, and reflection's own types and arrays of them
+        /// (<c>System.Reflection.*</c>, <c>Internal.Reflection.*</c>, <c>Internal.Runtime.TypeLoader.*</c>: type infos,
+        /// method invokers, argument infos). In CoreCLR a Type keeps its collectible type's loader alive; here each such
+        /// object is asked about while a context unloads (<see cref="KeeperOfHandles"/>).
+        /// </summary>
+        public static bool HoldsTypeHandles(Internal.TypeSystem.TypeDesc type)
+        {
+            while (type is Internal.TypeSystem.ArrayType array)
+                type = array.ElementType;
+            if (type is not Internal.TypeSystem.MetadataType { Namespace: var ns, Name: var name } metadata || LoadContext.Of(type).IsCollectible)
+                return false;
+            if (metadata.Module == metadata.Context.SystemModule && ns.StringEquals("System") && name.StringEquals("RuntimeType"))
+                return true;
+            string space = ns.ToString();
+            return space.StartsWith("System.Reflection", System.StringComparison.Ordinal) || space.StartsWith("Internal.Reflection", System.StringComparison.Ordinal)
+                || space.StartsWith("Internal.Runtime.TypeLoader", System.StringComparison.Ordinal);
+        }
+
+        /// <summary>Notes a MethodTable <see cref="HoldsTypeHandles"/> chose, once built.</summary>
+        public static void RegisterHandleHolder(MethodTable* type)
+        {
+            lock (s_lock)
+            {
+                if (s_handleHolders == null)
+                    s_handleHolders = (nint*)NativeHeap.AllocateZeroed((ulong)(HandleHolderSlots * sizeof(nint)));
+                if (s_handleHolderCount >= HandleHolderSlots / 2)
+                    return;                                             // full: unloads of contexts named only so are not held
+                int slot = Slot((nint)type);
+                while (s_handleHolders[slot] != 0 && s_handleHolders[slot] != (nint)type)
+                    slot = (slot + 1) & (HandleHolderSlots - 1);
+                if (s_handleHolders[slot] == 0)
+                {
+                    System.Threading.Volatile.Write(ref s_handleHolders[slot], (nint)type);
+                    s_handleHolderCount++;
+                }
+            }
+        }
+
+        private static int Slot(nint type) => (int)(((ulong)type >> 4) * 0x9E3779B97F4A7C15UL >> 52) & (HandleHolderSlots - 1);
+
+        private static bool IsHandleHolder(nint type)
+        {
+            nint* set = s_handleHolders;
+            if (set == null)
+                return false;
+            for (int slot = Slot(type); set[slot] != 0; slot = (slot + 1) & (HandleHolderSlots - 1))
+            {
+                if (set[slot] == type)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>The keeper of the first candidate whose type memory a word of <paramref name="obj"/> points into; null if none.</summary>
+        private static void* KeeperOfHandles(void* obj, MethodTable* type)
+        {
+            ulong size = type->BaseSize;
+            if (type->HasComponentSize)
+                size += (ulong)type->ComponentSize * *(uint*)((byte*)obj + 8);
+            for (ulong offset = 8; offset + 8 <= size; offset += 8)
+            {
+                int owner = TypeHeap.OwnerOf(*(nint*)((byte*)obj + offset));
+                for (int i = 0; owner != 0 && i < s_candidateCount; i++)
+                {
+                    Candidate* candidate = &s_candidates[i];
+                    if (candidate->Id == owner)
+                    {
+                        if (!candidate->Referenced)
+                        {
+                            Keep(candidate, ReasonObject, (ulong)obj);
+                            candidate->Type = (nint)type;
+                        }
+                        return candidate->Keeper;
+                    }
+                }
+            }
+            return null;
+        }
+
         private static bool IsDelegate(MethodTable* type)
         {
             if (type->HasComponentSize || s_delegateType == 0)
@@ -481,6 +658,10 @@ namespace OsNet.Kernel.Execution
         /// <summary><c>unload-check</c>'s findings, logged while the types are still known (before <see cref="LoadContext.Reclaim"/>).</summary>
         private static void ReportStrays()
         {
+            for (int i = 0; i < s_holderCount; i++)
+                Diagnostics.Log.WriteLine("os.net: unload-check: 0x" + s_holders[2 * i].ToString("x") + " (" + Name(*(nint*)s_holders[2 * i] & ~(nint)7)
+                    + ", MethodTable 0x" + (*(nint*)s_holders[2 * i] & ~(nint)7).ToString("x") + ", base size " + ((MethodTable*)(*(nint*)s_holders[2 * i] & ~(nint)7))->BaseSize.ToString() + ") holds 0x" + s_holders[2 * i + 1].ToString("x") + ", in a collected context's type memory");
+            s_holderCount = 0;
             if (s_collectedIdCount == 0 && s_strayTotal == 0)
                 return;
             Diagnostics.Log.WriteLine("os.net: unload-check: " + s_strayTotal.ToString() + " objects of collected or reclaimed contexts' types on the heap");
@@ -505,6 +686,80 @@ namespace OsNet.Kernel.Execution
             }
         }
 
+        /// <summary>The referrers the last heap walk found, then the next link to look for: the first referrer, or the kept object.</summary>
+        private static void TraceReferrers()
+        {
+            if (s_referent != 0 && s_walked != 0)
+            {
+                for (int f = 0; f < s_frontierCount; f++)
+                {
+                    if (s_frontierHit[f] == 0)
+                        Diagnostics.Log.WriteLine("os.net: unload-trace: no object on the heap references 0x" + s_frontier[f].ToString("x") + ": a root holds it"
+                            + (GcEnvironment.TraceHitWord != 0 && f == 0 ? ", the word at 0x" + GcEnvironment.TraceHitWord.ToString("x") + " of thread " + GcEnvironment.TraceHitThread.ToString()
+                                + " (" + Diagnostics.ThreadDump.Name(GcEnvironment.TraceHitRole) + ")" : ""));
+                }
+                int next = 0;
+                for (int i = 0; i < s_referrerCount; i++)
+                {
+                    string name = RuntimeTypes.TryTypeOf((Runtime.MethodTable*)s_referrerTypes[i])?.ToString();
+                    if (name == null)
+                        continue;                                   // the nucleus's own objects
+                    if (!Visited(s_referrers[i]))
+                    {
+                        Diagnostics.Log.WriteLine("os.net: unload-trace: 0x" + s_referredTo[i].ToString("x") + " is referenced from 0x" + s_referrers[i].ToString("x") + " (" + name + ")");
+                        if (next < MaxFrontier)
+                            s_frontier[next++] = s_referrers[i];
+                    }
+                }
+                s_frontierCount = next;
+                for (int f = 0; f < MaxFrontier; f++)
+                    s_frontierHit[f] = 0;
+                s_referent = next != 0 ? s_frontier[0] : 0;
+                s_referrerCount = 0;
+                GcEnvironment.TraceReferent = s_referent;
+                GcEnvironment.TraceHitWord = 0;
+                return;
+            }
+            if (s_referent == 0 && s_keptCount != 0 && s_kept[0].Reason == ReasonObject && s_visitedCount == 0)
+            {
+                if (s_referrers == null)
+                {
+                    s_referrerTypes = (nint*)NativeHeap.AllocateZeroed((ulong)(MaxReferrers * sizeof(nint)));
+                    s_referrers = (ulong*)NativeHeap.AllocateZeroed((ulong)(MaxReferrers * sizeof(ulong)));
+                    s_referredTo = (ulong*)NativeHeap.AllocateZeroed((ulong)(MaxReferrers * sizeof(ulong)));
+                    s_frontier = (ulong*)NativeHeap.AllocateZeroed((ulong)(MaxFrontier * sizeof(ulong)));
+                    s_frontierHit = (byte*)NativeHeap.AllocateZeroed(MaxFrontier);
+                    s_visited = (ulong*)NativeHeap.AllocateZeroed(MaxVisited * sizeof(ulong));
+                }
+                GcEnvironment.TraceReferent = s_referent = s_kept[0].Detail;
+                s_frontier[0] = s_referent;
+                s_frontierCount = 1;
+                Visited(s_referent);
+            }
+        }
+
+        private const int MaxFrontier = 64;
+        private const int MaxVisited = 4096;
+        private static ulong* s_frontier;
+        private static byte* s_frontierHit;
+        private static int s_frontierCount;
+        private static ulong* s_referredTo;
+        private static ulong* s_visited;
+        private static int s_visitedCount;
+
+        /// <summary>Whether the referrer search has been through <paramref name="address"/> already (a cycle); notes it if not.</summary>
+        private static bool Visited(ulong address)
+        {
+            for (int i = 0; i < s_visitedCount; i++)
+            {
+                if (s_visited[i] == address)
+                    return true;
+            }
+            if (s_visitedCount < MaxVisited)
+                s_visited[s_visitedCount++] = address;
+            return false;
+        }
+
         /// <summary>Frees what collected contexts owned, outside the collection: that takes the engine's locks.</summary>
         private static void Reclaimer(void* argument)
         {
@@ -525,6 +780,8 @@ namespace OsNet.Kernel.Execution
                             + (s_kept[i].Reason == ReasonObject ? " (" + (RuntimeTypes.TryTypeOf((MethodTable*)s_kept[i].Type)?.ToString() ?? "?") + ")" : ""));
                     s_keptContexts[i] = null;
                 }
+                if (s_trace)
+                    TraceReferrers();
                 s_keptCount = 0;
                 bool reclaimed = false;
                 foreach (LoadContext context in s_contexts)

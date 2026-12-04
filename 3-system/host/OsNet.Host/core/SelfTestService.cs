@@ -44,6 +44,7 @@ namespace OsNet.Host
             await Check("host.app_output_captured", AppOutputCaptured);
             await Check("host.app_changes_announced", AppChangesAnnounced);
             await Check("host.app_json_unloads", AppJsonUnloads);
+            await Check("host.app_load_contexts", AppLoadContexts);
             await Check("host.shell_session_streams", ShellSessionOverStreams);
             await Check("host.system_status", SystemStatusSampled);
             await Check("host.system_information", SystemInformationRead);
@@ -180,6 +181,20 @@ namespace OsNet.Host
             int exitCode = await app.Completion;
             bool unloaded = await Unloaded(app);
             logger.LogInformation("json: {Output}; exit code {ExitCode}; unloaded: {Unloaded}", app.Output.Read(0).Trim(), exitCode, unloaded);
+            return exitCode == 0 && unloaded;
+        }
+
+        /// <summary>
+        /// An app's own AssemblyLoadContext (Desktop-Plan.md DT3): 3-system/host/tests/apps/Nested loads a second copy of its
+        /// private library by path, with statics of its own, the host's contracts shared and reflection in it, and unloads it;
+        /// then the app unloads too.
+        /// </summary>
+        private async Task<bool> AppLoadContexts()
+        {
+            OsNet.Apps.IRunningApp app = AppManager.Start("nested", new OsNet.Apps.AppStartOptions { CaptureOutput = true });
+            int exitCode = await app.Completion;
+            bool unloaded = await Unloaded(app);
+            logger.LogInformation("nested: exit code {ExitCode}; unloaded: {Unloaded}; {Output}", exitCode, unloaded, app.Output.Read(0).Trim());
             return exitCode == 0 && unloaded;
         }
 

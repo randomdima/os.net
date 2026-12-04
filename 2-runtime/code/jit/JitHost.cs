@@ -337,6 +337,8 @@ namespace OsNet.Kernel.Execution
             }
             MethodIL il = NativeBinding.IsNative(method) || method.IsAbstract ? null
                 : AppTypeLoader.TryGetRedirectedIL(method) ?? s_ilProvider.GetMethodIL(method);
+            if (il != null)
+                il = LoadContextRedirects.TryRedirect(method, il) ?? il;
             il = SchedulingRedirects.TryRedirect(method, il) ?? il;
             lock (s_methodILLock)
             {
