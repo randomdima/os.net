@@ -4,6 +4,8 @@ Apps put UI of their own into the system UI's document: a panel that the desktop
 
 The engine and framework halves (a document mirrored as data, and scoped style sheets: stages U5.8 and U5.9's mirror and applier) moved with the engine to Blazor Native's `docs/Mirror-Plan.md` on 2026-11-29. This plan keeps os.net's side: the contracts, the desktop's panel area, failure and load, and the measurements.
 
+**Superseded in part (2026-12-04):** the desktop's half, U5.10–U5.12, is replaced by [Desktop-Plan.md](Desktop-Plan.md). A panel became a tab's view, shown full size: each app is a stock Blazor app on the desktop's site, shown in an `iframe` through Blazor Native's nested documents and mirror (its Mirror-Plan N1–N6, which did U5.8–U5.9's work), not a source registered through exports. U5 closes after Desktop-Plan's last stage. This plan stays as the record of the decision and its reasons.
+
 ## 1. Problem: what exists, and what is missing
 
 - **One document, one owner.** The desktop (`4-apps/ui/apps/Desktop`) owns the system UI's document, its UI thread, the screen lease and the input. An app that wants to be seen either takes the whole screen (U5.3's hand-off) or shows nothing. There is no way to add, say, a media control, a download list or a build monitor to the desktop.
@@ -67,9 +69,9 @@ A panel's sheet is scoped to its container by the engine (Blazor Native's `docs/
 |---|---|---|
 | U5.8 | In Blazor Native (Blazor Native's `docs/Mirror-Plan.md`): a DOM mutation feed and style sheets scoped to an element; then a package version pinned here | Blazor Native's tests on stock .NET |
 | U5.9 | The panel host and source contracts in `OsNet.Abstractions`, carrying the mirror's batches and events as plain data; the mirror and the applier themselves in Blazor Native's `BlazorNative.Components` (Blazor Native's `docs/Mirror-Plan.md`) | Blazor Native's tests for the two halves; here, tests over in-process fakes: a panel registered through the contracts, events back, the subtree removed on revoke |
-| U5.10 | The desktop's panel area, and a sample panel app (for example a stopwatch or a build monitor) | Venus step: the sample registers, shows in the desktop (VNC), takes keys and clicks, updates on its own, and disappears when stopped from the desktop; the sample unloads |
-| U5.11 | Failure and load: crash mid-batch, a hung panel, a flooding panel, desktop restart with apps registering again, several panels at once | HostTests or UiTests for each order of events; Venus step with a crashing and a flooding sample; the desktop's frame times unchanged |
-| U5.12 | Measurements and result; then U5 closes | Panel change to presented latency, cost of the crossing per batch, allocation, memory after panel apps are relaunched; budgets met or revised with the user; this plan's results and System-UI-Plan's U5 closing note |
+| ~~U5.10~~ | Superseded by Desktop-Plan.md (DT1–DT4: the tabbed desktop, views in tabs). Was: the desktop's panel area, and a sample panel app (for example a stopwatch or a build monitor) | — |
+| ~~U5.11~~ | Superseded by Desktop-Plan.md (DT8: failure and load). Was: crash mid-batch, a hung panel, a flooding panel, desktop restart with apps registering again, several panels at once | — |
+| ~~U5.12~~ | Superseded by Desktop-Plan.md (DT8: measurements; U5 closes after DT9). Was: measurements and result; then U5 closes | — |
 
 Isolated apps' panels, through copying proxies, are a stage to add when P9's isolated apps are used for UI (§7).
 

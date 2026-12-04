@@ -136,6 +136,8 @@ After a reset, the stick's image boots with the stick's own Limine default and c
 - **One static HTML file with a little JavaScript, served by the admin app. Recommended.** It has no framework and no build step. It shows the live log with an errors filter, an interactive shell over a WebSocket, and panels filled from the shell's commands and the status endpoint.
 - **On Blazor Native.** OS-Plan.md D65 says every UI is built on Blazor Native, but that engine renders on os.net's screen, and this page is read in a browser on another machine. Whether D65 covers a page served to a remote browser is the user's decision (§8). The recommendation assumes it does not.
 
+**The page goes at Desktop-Plan DT9** (OS-Plan.md D78, 2026-12-04): people's remote front end becomes the web desktop ([Desktop-Plan.md](../4-apps/ui/Desktop-Plan.md) §3.5), whose Shell, System Monitor with the log, and Settings cover what this page offers. The admin service keeps its routes for the development machine's tools (`osnet-remote`, the tiers) and drops `admin.html` once the web desktop's tier passes; Tech-Debt S93 is updated then.
+
 ### 3.8 The client for the development machine
 
 A C# tool under `common/tools`, a project because it spans files, and the only thing the agent and the tiers call. It covers:
@@ -290,7 +292,7 @@ A `dotnet build` tier for the device (Hardware-Plan.md H6) is built on it. The s
 
 ## 8. Open decisions
 
-- **D65 and the page:** a plain HTML page (recommended), or Blazor Native. A2 built the plain page, as its brief asked; Blazor Native has no renderer for another machine's browser (it draws through Vulkan on os.net's screen), so the other choice would mean a web backend for it first. Still for the user to confirm that D65 does not cover a page served to a remote browser.
+- **D65 and the page:** a plain HTML page (recommended), or Blazor Native. A2 built the plain page, as its brief asked; Blazor Native has no renderer for another machine's browser (it draws through Vulkan on os.net's screen), so the other choice would mean a web backend for it first. Still for the user to confirm that D65 does not cover a page served to a remote browser. Overtaken on 2026-12-04: Blazor Native now runs in a browser (its hosting model's WebAssembly builds and its web mirror), and the user chose the web desktop as people's remote front end (OS-Plan.md D78), so the page is removed at Desktop-Plan DT9 rather than rebuilt.
 - ~~**The port.**~~ Resolved by A1's implementation: **8081**. It is the next port after the web apps' 8080, so it is easy to remember and taken by no app; it is unprivileged on the development machine too, so an interactive QEMU run forwards the same number (127.0.0.1:8081) and the address reads the same in QEMU and on the device. Port 80 was considered, for a page at the bare address, but QEMU's forward on the development machine could not use it without privileges, so the number would differ between the two.
 - **The trial deadline's default,** set from A1's measurement of the slow case. Until then `reload` uses 120 s (A4).
 - ~~The reload's image on the wire~~ **decided in A4 (2026-12-01): a directory per boot entry that the build emits** (§9, A4). The client sends it as files; the device reads them from a file system.

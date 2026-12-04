@@ -2,6 +2,8 @@
 
 UI-Plan.md's U5: os.net boots into a graphical interface that starts and stops apps, shows what runs, hosts a terminal and shows system status, with the text console kept for recovery. This plan follows U4 (Components-Plan.md, closed): apps already build HTML UIs in C#, directly or as Razor components, and run full screen on `UiHost`.
 
+**The desktop moved on (2026-12-04):** [Desktop-Plan.md](Desktop-Plan.md) replaces this plan's page (U5.2–U5.5: launcher, running apps, terminal, status and inline settings) and Panels-Plan's U5.10–U5.12 with a tabbed desktop of app views, local and remote. This plan's host contracts (U5.1) and screen hand-off (U5.3) stay; its results below are the record of the first desktop.
+
 ## 1. Problem: what exists, and what U5 lacks
 
 Verified against the code on 2026-11-29 (line numbers drift).
@@ -102,7 +104,8 @@ Verified against the code on 2026-11-29 (line numbers drift).
 | U5.5 | Status and settings: live status at ~1 Hz; a settings page (keyboard layout, theme) applied through the host | paint-only status frames measured; a setting changed and shown to take effect |
 | U5.6 | Measurements and result: boot to first UI frame, start-to-screen latency, idle cost, allocation, terminal bursts | budgets met or revised with the user; U5's result section |
 | U5.7 | Decision with the user: apps contributing UI to the system document (§8), planned separately if taken | the decision recorded |
-| U5.8–U5.12 | App panels, as Panels-Plan.md plans them: a DOM mutation feed and scoped sheets, the mirror and applier, the desktop's panel area and a sample, failure and load, measurements; U5 closes after U5.12 | Panels-Plan.md §5 |
+| U5.8–U5.9 | App panels' engine half, as Panels-Plan.md planned it: a DOM mutation feed and scoped sheets, the mirror and applier; done in Blazor Native as its Mirror-Plan N1–N6 | Panels-Plan.md §5 |
+| U5.10–U5.12 | Superseded by [Desktop-Plan.md](Desktop-Plan.md) (2026-12-04): a tabbed desktop of app views, local and remote, replacing this plan's page (U5.2–U5.5) and the panels' desktop half; U5 closes after its last stage, DT9 | Desktop-Plan.md §5 |
 
 ## 6. Risks and failure modes
 

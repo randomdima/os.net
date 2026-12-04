@@ -112,7 +112,7 @@ What A gives up, accepted for now: the apps are not in `IAppManager`'s list (the
 - **A. The engine's web mirror in the desktop's startup (recommended).** The desktop registers it when its mode says so. It mirrors the desktop's document, and through WM5 every open view as a frame with its own connection, on one port. Apps never enable a mirror themselves. Its server is a second HTTP stack beside Kestrel, inside the desktop's process.
 - **B. Through Kestrel** (Web-Mirror-Plan WM6's mapping into an ASP.NET pipeline). One HTTP stack, but WM6 is not built, and the mirror's fan-out lives on the desktop's UI thread, so Kestrel would have to run in the desktop's process.
 
-A now; B when WM6 exists, if one stack is wanted. The second HTTP stack is recorded in OS-Plan's decision record (DT0).
+A now; B when WM6 exists, if one stack is wanted. The second HTTP stack is recorded in OS-Plan's decision record (D77).
 
 **Web:** the desktop and its apps are portable .NET (D64), so they build for WebAssembly as UiDemo does. What differs is the services behind their interfaces: in the browser, `ISystemStatus`, `IAppManager`, `IShell`, `ILogHistory` and the settings store are clients of an HTTP API on the machine, and the desktop's own view interface is implemented over the browser's same-origin frames. The question is what serves the builds and the API.
 
@@ -183,7 +183,7 @@ Stage IDs are new here (DT, the desktop). Blazor Native's bugs found for the des
 
 ### 5.1 Blazor Native bugs the desktop depends on
 
-Found in the review of 2026-12-04, raised in Blazor Native's Tech-Debt in DT0, fixed there; the files named are Blazor Native's.
+Found in the review of 2026-12-04 and fixed in Blazor Native, under its own instructions (its Tech-Debt holds them; the fixes were taken up there on 2026-12-04, so DT0 did not raise them again); the files named are Blazor Native's. os.net takes the fixes by pinning the package version that has them.
 
 | ID | Bug | Effect | Before |
 |---|---|---|---|
@@ -199,7 +199,7 @@ Found in the review of 2026-12-04, raised in Blazor Native's Tech-Debt in DT0, f
 
 | Stage | Content | Proof |
 |---|---|---|
-| DT0 | Docs: this plan adopted; Panels-Plan's U5.10–U5.12 marked superseded by it; System-UI-Plan and the README point here; OS-Plan's decision record gets the tabbed desktop of views on one site with Blazor Native as published (§3.2), the three modes, the mirror's own HTTP server, and the web desktop as people's remote front end with the admin service left to tools (§3.5); Remote-Diagnostics-Plan notes that its page goes at DT9; DN1–DN7 raised in Blazor Native's Tech-Debt | `dotnet build -t:TreeCheck` |
+| DT0 | Docs: this plan adopted; Panels-Plan's U5.10–U5.12 marked superseded by it; System-UI-Plan and the README point here; OS-Plan's decision record gets the tabbed desktop of views on one site with Blazor Native as published (§3.2), the three modes, the mirror's own HTTP server, and the web desktop as people's remote front end with the admin service left to tools (§3.5); Remote-Diagnostics-Plan notes that its page goes at DT9; DN1–DN7 are Blazor Native's to fix (§5.1) | `dotnet build -t:TreeCheck` |
 | DT1 | The new desktop, its own content only: tab strip, home screen grid from the catalogue and manifests, sidebar with clock, CPU, memory, running apps and network widgets, collapse to the rail with vertical mini tabs, the theme sheet and media features; the old page, terminal, inline settings and measurement script removed; manifests written by the build; the `desktop` image definition. Choosing an app with no view yet starts it as today (screen hand-off or captured output) | DesktopTests rewritten over fakes; Venus step rewritten: boot into the desktop (VNC), a tab opened, switched and closed by keys, the sidebar collapsed and expanded, widgets ticking |
 | DT2 | The development host: the desktop on the development machine over fakes, the apps by path, the mirror available | It runs the desktop with UI demo and Calculator as views on the development machine, and a local browser shows it through the mirror; not a gate for the guest |
 | DT3 | Views on os.net (after DN1–DN3): the desktop adds the installed apps with a view to `BlazorNativeViews` and shows them in tabs; guests' load contexts made and unloaded inside the desktop's os.net app, and their imports of the host's contracts, verified on target; Calculator, the first app | Venus step: Calculator opened from home, used by keys and clicks, result read through VNC, tab closed, its load context unloaded; a view that throws in its startup replaced by its notice, the desktop untouched |
@@ -259,4 +259,8 @@ Found in the review of 2026-12-04, raised in Blazor Native's Tech-Debt in DT0, f
 
 ## 9. Results
 
-Each stage's result is added here when it is done. None yet.
+Each stage's result is added here when it is done.
+
+### DT0 (2026-12-04)
+
+The plan adopted. OS-Plan's decision record gains D75 (the tabbed desktop of views on one site, Blazor Native as published), D76 (the three modes), D77 (the mirror's own HTTP server beside Kestrel) and D78 (the web desktop as people's remote front end, the admin service left to tools). Panels-Plan's U5.10–U5.12 are marked superseded by this plan, System-UI-Plan and `4-apps/ui/README.md` point here, Remote-Diagnostics-Plan's §3.7 and §8 say that its page goes at DT9, and Status.md tracks U5 through this plan. DN1–DN7 were not raised from here: they were already being fixed in Blazor Native when DT0 ran (§5.1). Gate: `dotnet build -t:TreeCheck`.

@@ -4,7 +4,7 @@ The UI engine is **Blazor Native**, a project of its own: HTML and CSS parsed, s
 
 | Folder | Holds | Docs |
 |---|---|---|
-| `apps/Desktop` | The system UI (`desktop`): launcher, running apps, terminal, status, settings, on `BlazorNative.Components` | [System-UI-Plan.md](System-UI-Plan.md), [Panels-Plan.md](Panels-Plan.md) |
+| `apps/Desktop` | The system UI (`desktop`): launcher, running apps, terminal, status, settings, on `BlazorNative.Components`; being replaced by a tabbed desktop of app views | [Desktop-Plan.md](Desktop-Plan.md) (the plan now); [System-UI-Plan.md](System-UI-Plan.md) and [Panels-Plan.md](Panels-Plan.md) (the first desktop, superseded in part) |
 | `platforms/BlazorNative.Platform.OsNet` | Blazor Native's os.net platform: the GPU's display full screen, the input service's queue, the app's stop request. Blazor Native's UI host finds it by name (`BlazorNative.Platform.OsNet.OsNetPlatform`) where os.net's AppContext data `OsNet.System` is set; it lies beside the apps in `/disk/apps` | |
 | `samples` | Blazor Native's sample apps (htmlview, uidemo, settings, razorsettings, tasklist, razortasks) and reference pages, unpacked from its `BlazorNative.Samples` package for the data disk and the GPU harness | |
 | `tests/unit` | The desktop's page over fake system services, in `4-apps/common/tests` | |
